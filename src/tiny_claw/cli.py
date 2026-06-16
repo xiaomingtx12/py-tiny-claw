@@ -9,10 +9,10 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tiny_claw.config import load_env_file
-from tiny_claw.context import load_system_prompt
+from tiny_claw.context import PromptComposer
 from tiny_claw.engine import AgentEngine
 from tiny_claw.provider import MockProvider, anthropic_config, openai_compatible_config, qwen_config
-from tiny_claw.tools import BashTool, EditFileTool, ListDirTool, ReadFileTool, ToolRegistry, WriteFileTool
+from tiny_claw.tools import BashTool, EditFileTool, ListDirTool, ReadFileTool, ReadSkillTool, ToolRegistry, WriteFileTool
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -87,10 +87,12 @@ def _main_cli(args: argparse.Namespace) -> int:
     registry.register(BashTool(work_dir))
     registry.register(EditFileTool(work_dir))
 
+    composer = PromptComposer(work_dir)
+    registry.register(ReadSkillTool(composer.skill_loader))
     engine = AgentEngine(
         provider=create_provider(args.provider, args.model),
         registry=registry,
-        system_prompt=load_system_prompt(work_dir),
+        composer=composer,
         work_dir=work_dir,
         enable_thinking=not args.no_thinking,
     )
@@ -115,10 +117,13 @@ def _main_feishu(args: argparse.Namespace) -> int:
     registry.register(BashTool(work_dir))
     registry.register(EditFileTool(work_dir))
 
+    composer = PromptComposer(work_dir)
+    registry.register(ReadSkillTool(composer.skill_loader))
+
     engine = AgentEngine(
         provider=create_provider(args.provider, args.model),
         registry=registry,
-        system_prompt=load_system_prompt(work_dir),
+        composer=composer,
         work_dir=work_dir,
         enable_thinking=not args.no_thinking,
     )
@@ -158,10 +163,13 @@ def _main_feishu_ws(args: argparse.Namespace) -> int:
     registry.register(BashTool(work_dir))
     registry.register(EditFileTool(work_dir))
 
+    composer = PromptComposer(work_dir)
+    registry.register(ReadSkillTool(composer.skill_loader))
+
     engine = AgentEngine(
         provider=create_provider(args.provider, args.model),
         registry=registry,
-        system_prompt=load_system_prompt(work_dir),
+        composer=composer,
         work_dir=work_dir,
         enable_thinking=not args.no_thinking,
     )

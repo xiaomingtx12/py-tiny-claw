@@ -8,7 +8,7 @@ DEFAULT_SYSTEM_PROMPT = """你是 py-tiny-claw，一个极简的编程 Agent Har
 
 
 def load_system_prompt(work_dir: Path) -> str:
-    agents_file = work_dir / "AGENTS.md"
-    if agents_file.is_file():
-        return DEFAULT_SYSTEM_PROMPT + "\n" + agents_file.read_text(encoding="utf-8")
+    claw_md = work_dir / "CLAW.md"
+    if claw_md.is_file():
+        return DEFAULT_SYSTEM_PROMPT + "\n" + claw_md.read_text(encoding="utf-8")
     return DEFAULT_SYSTEM_PROMPT

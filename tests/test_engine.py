@@ -1,11 +1,12 @@
 from pathlib import Path
 from typing import Any
 
+from tiny_claw.context import PromptComposer
 from tiny_claw.engine import AgentEngine
 from tiny_claw.provider import MockProvider
 from tiny_claw.reporter import Reporter, TerminalReporter
 from tiny_claw.schema import Role, ToolCall, ToolDefinition
-from tiny_claw.tools import BaseTool, BashTool, EditFileTool, ListDirTool, ReadFileTool, ToolRegistry, WriteFileTool
+from tiny_claw.tools import BaseTool, BashTool, EditFileTool, ListDirTool, ReadFileTool, ReadSkillTool, ToolRegistry, WriteFileTool
 
 
 def build_engine(tmp_path: Path) -> AgentEngine:
@@ -15,7 +16,9 @@ def build_engine(tmp_path: Path) -> AgentEngine:
     registry.register(WriteFileTool(tmp_path))
     registry.register(BashTool(tmp_path))
     registry.register(EditFileTool(tmp_path))
-    return AgentEngine(MockProvider(), registry, "system", tmp_path)
+    composer = PromptComposer(tmp_path)
+    registry.register(ReadSkillTool(composer.skill_loader))
+    return AgentEngine(MockProvider(), registry, composer, tmp_path)
 
 
 def test_mock_engine_reads_file(tmp_path: Path) -> None:
@@ -334,3 +337,191 @@ def test_reporter_truncates_long_output(tmp_path: Path) -> None:
 
     # SpyReporter 不截断，但 TerminalReporter 会截断——这里验证引擎正常运行
     assert any("read_file" in name for name in spy.tool_result_names)
+
+
+# ── PromptComposer & Skill 测试 ──
+
+from tiny_claw.context import Skill, SkillLoader
+
+
+def test_parse_skill_md_with_frontmatter() -> None:
+    content = """---
+name: git-workflow
+description: 提交代码时使用
+---
+
+# Git 提交流程
+1. 先 git status
+2. commit message 使用 Emoji
+"""
+    from tiny_claw.context.skill import _parse_skill_md
+
+    skill = _parse_skill_md(content)
+
+    assert skill.name == "git-workflow"
+    assert skill.description == "提交代码时使用"
+    assert "git status" in skill.body
+    assert "---" not in skill.body
+
+
+def test_parse_skill_md_no_frontmatter() -> None:
+    from tiny_claw.context.skill import _parse_skill_md
+
+    skill = _parse_skill_md("# 普通 Markdown")
+
+    assert skill.name == "Unknown Skill"
+    assert skill.description == "No description provided."
+    assert "# 普通 Markdown" in skill.body
+
+
+def test_skill_loader_empty_dir(tmp_path: Path) -> None:
+    loader = SkillLoader(tmp_path)
+    result = loader.load_metadata()
+    assert result == ""
+
+
+def test_skill_loader_metadata(tmp_path: Path) -> None:
+    """仅注入元数据：name + description，不含 body 正文。"""
+    skills_dir = tmp_path / ".claw" / "skills" / "git-workflow"
+    skills_dir.mkdir(parents=True)
+    (skills_dir / "SKILL.md").write_text("""---
+name: git-workflow
+description: 提交代码时使用
+---
+
+# Git SOP
+1. git status
+2. Emoji commit
+""", encoding="utf-8")
+
+    loader = SkillLoader(tmp_path)
+    result = loader.load_metadata()
+
+    assert "git-workflow" in result
+    assert "提交代码时使用" in result
+    assert "git status" not in result  # body 不注入
+    assert "Emoji commit" not in result  # body 不注入
+
+
+def test_skill_loader_load_body(tmp_path: Path) -> None:
+    """按需加载完整正文。"""
+    skills_dir = tmp_path / ".claw" / "skills" / "git-workflow"
+    skills_dir.mkdir(parents=True)
+    (skills_dir / "SKILL.md").write_text("""---
+name: git-workflow
+description: 提交代码时使用
+---
+
+# Git SOP
+1. git status
+2. Emoji commit
+""", encoding="utf-8")
+
+    loader = SkillLoader(tmp_path)
+    # 先触发发现
+    loader.load_metadata()
+    body = loader.load_skill_body("git-workflow")
+
+    assert body is not None
+    assert "git status" in body
+    assert "Emoji commit" in body
+
+
+def test_skill_loader_load_body_missing(tmp_path: Path) -> None:
+    loader = SkillLoader(tmp_path)
+    assert loader.load_skill_body("nonexistent") is None
+
+
+def test_read_skill_tool(tmp_path: Path) -> None:
+    skills_dir = tmp_path / ".claw" / "skills" / "git-workflow"
+    skills_dir.mkdir(parents=True)
+    (skills_dir / "SKILL.md").write_text("""---
+name: git-workflow
+description: 提交代码时使用
+---
+
+# Git SOP
+1. git status
+2. Emoji commit
+""", encoding="utf-8")
+
+    loader = SkillLoader(tmp_path)
+    tool = ReadSkillTool(loader)
+
+    # 元数据阶段：仅 name + description
+    meta = loader.load_metadata()
+    assert "git-workflow" in meta
+    assert "git status" not in meta  # body 不在元数据中
+
+    # 调用工具按需加载
+    result = tool.execute({"name": "git-workflow"})
+    assert "git status" in result
+    assert "Emoji commit" in result
+
+
+def test_read_skill_tool_missing(tmp_path: Path) -> None:
+    tool = ReadSkillTool(SkillLoader(tmp_path))
+    result = tool.execute({"name": "nonexistent"})
+    assert "未找到" in result
+
+
+def test_read_skill_tool_definition(tmp_path: Path) -> None:
+    tool = ReadSkillTool(SkillLoader(tmp_path))
+    definition = tool.definition()
+
+    assert definition.name == "read_skill"
+    assert "name" in definition.input_schema["properties"]
+
+
+
+def test_prompt_composer_builds_core(tmp_path: Path) -> None:
+    composer = PromptComposer(tmp_path)
+    msg = composer.build()
+
+    assert "py-tiny-claw" in msg.content
+    assert "核心纪律" in msg.content
+
+
+def test_prompt_composer_includes_agents_md(tmp_path: Path) -> None:
+    (tmp_path / "CLAW.md").write_text("# 项目规范\n- 使用 JSON API\n", encoding="utf-8")
+
+    composer = PromptComposer(tmp_path)
+    msg = composer.build()
+
+    assert "项目规范" in msg.content
+    assert "JSON API" in msg.content
+
+
+def test_prompt_composer_includes_skills(tmp_path: Path) -> None:
+    """System Prompt 中仅包含技能元数据（name + description），不含正文。"""
+    skills_dir = tmp_path / ".claw" / "skills" / "git-workflow"
+    skills_dir.mkdir(parents=True)
+    (skills_dir / "SKILL.md").write_text("""---
+name: git-workflow
+description: 提交代码时使用
+---
+
+# Git SOP
+1. git status
+2. Emoji commit
+""", encoding="utf-8")
+
+    composer = PromptComposer(tmp_path)
+    msg = composer.build()
+
+    assert "git-workflow" in msg.content
+    assert "提交代码时使用" in msg.content
+    assert "git status" not in msg.content  # body 不注入
+    assert "read_skill" in msg.content  # 提示使用 read_skill 工具
+
+
+def test_engine_uses_composer_system_prompt(tmp_path: Path) -> None:
+    (tmp_path / "CLAW.md").write_text("# 测试规范\n- 必须返回 JSON\n", encoding="utf-8")
+    (tmp_path / "hello.txt").write_text("hello", encoding="utf-8")
+
+    messages = build_engine(tmp_path).run("read hello.txt")
+
+    system_msg = messages[0]
+    assert "测试规范" in system_msg.content
+    assert "必须返回 JSON" in system_msg.content
+    assert "py-tiny-claw" in system_msg.content

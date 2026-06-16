@@ -3,6 +3,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from tiny_claw.context import PromptComposer
 from tiny_claw.provider import LLMProvider
 from tiny_claw.schema import Message, Role
 from tiny_claw.thinking import ThinkingStage
@@ -16,13 +17,13 @@ class AgentEngine:
         self,
         provider: LLMProvider,
         registry: ToolRegistry,
-        system_prompt: str,
+        composer: PromptComposer,
         work_dir: Path,
         enable_thinking: bool = True,
     ) -> None:
         self.provider = provider
         self.registry = registry
-        self.system_prompt = system_prompt
+        self.composer = composer
         self.work_dir = work_dir.resolve()
         self.enable_thinking = enable_thinking
         self.thinking_stage = ThinkingStage(provider)
@@ -32,8 +33,9 @@ class AgentEngine:
             reporter = TerminalReporter()
 
         print(f"[引擎] 工作区: {self.work_dir}")
+        system_msg = self.composer.build()
         messages = [
-            Message(role=Role.SYSTEM, content=self.system_prompt),
+            system_msg,
             Message(role=Role.USER, content=user_prompt),
         ]
 
