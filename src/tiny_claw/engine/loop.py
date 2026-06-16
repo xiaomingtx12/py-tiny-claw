@@ -56,7 +56,9 @@ class AgentEngine:
             messages.append(response)
 
             if response.content:
-                reporter.on_message(response.content)
+                if not response.tool_calls:
+                    print(f"[回答] {response.content}")
+                    reporter.on_message(response.content)
 
             if not response.tool_calls:
                 print(f"[引擎] 第 {turn} 轮：任务完成")

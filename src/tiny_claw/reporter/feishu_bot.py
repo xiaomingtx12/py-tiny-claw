@@ -4,7 +4,11 @@ import json
 import logging
 import os
 import re
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from queue import Queue
+from threading import Lock
 from typing import Any
 
 import lark_oapi as lark
@@ -18,17 +22,56 @@ from tiny_claw.reporter.feishu_reporter import FeishuReporter
 logger = logging.getLogger(__name__)
 
 
+class _SessionQueue:
+    """_SessionQueue 中的 _run_loop 在一个线程内串行处理：第一条消息 engine.run()
+结束后清空队列并退出线程，下一条消息触发的新 enqueue() → submit() 会启动新线程继续处理。这样
+每条消息处理后线程自动退出，不会堆积空闲线程。2 分钟超时作为兜底，防止线程在无消息时永远阻塞。"""
+
+    def __init__(self) -> None:
+        self._queue: Queue[tuple[FeishuReporter, str]] = Queue()
+        self._running = False
+        self._lock = Lock()
+
+    def enqueue(self, engine: AgentEngine, reporter: FeishuReporter, text: str, chat_id: str) -> None:
+        self._queue.put((reporter, text))
+        with self._lock:
+            if not self._running:
+                self._running = True
+            else:
+                return  # 已有任务在跑，enqueue 后由当前任务结束时自动取下一项
+
+        self._run_loop(engine, chat_id)
+
+    def _run_loop(self, engine: AgentEngine, chat_id: str) -> None:
+        while True:
+            try:
+                reporter, text = self._queue.get(timeout=120)
+            except Exception:
+                # 超时：队列空闲超过 2 分钟，退出等待线程
+                with self._lock:
+                    self._running = False
+                return
+            try:
+                engine.run(text, reporter=reporter)
+            except Exception:
+                logger.exception("引擎运行异常")
+                reporter._send_msg("❌ Agent 运行异常，请稍后重试。")
+            logger.info("会话 %s 任务完成", chat_id)
+
+            if self._queue.empty():
+                with self._lock:
+                    if self._queue.empty():
+                        self._running = False
+                        return
+
+
 class FeishuBot:
-    """飞书机器人：封装事件监听、消息解析与引擎调度。
-
-    支持两种入站模式：
-    - Webhook: create_app() → FastAPI HTTP 服务（需要公网 IP / ngrok）
-    - WebSocket: create_ws_client() → 长连接（无需公网 IP，本地即可用）
-    """
-
     def __init__(self, engine: AgentEngine) -> None:
         self._engine = engine
         self._seen_ids: set[str] = set()
+        self._executor = ThreadPoolExecutor(max_workers=4)
+        self._sessions: dict[str, _SessionQueue] = defaultdict(_SessionQueue)
+        self._sessions_lock = Lock()
 
     # ── Webhook 模式 ────────────────────────────────────────────
 
@@ -88,13 +131,13 @@ class FeishuBot:
         event = data.event
         message_id = event.message.message_id
 
-        # 飞书 WebSocket 可能重复推送同一条消息，用 message_id 去重
         if message_id in self._seen_ids:
             return
         self._seen_ids.add(message_id)
         # 防止 set 无限增长，超过 10000 条时清空
         if len(self._seen_ids) > 10000:
             self._seen_ids.clear()
+
         content_str = event.message.content
         # 解析飞书 JSON 消息体中的 text 字段
         try:
@@ -113,13 +156,11 @@ class FeishuBot:
 
         client = _build_lark_client()
         reporter = FeishuReporter(client, chat_id)
-        try:
-            self._engine.run(text, reporter=reporter)
-        except Exception:
-            logger.exception("引擎运行异常")
-            reporter._send_msg("❌ Agent 运行异常，请稍后重试。")
 
-        logger.info("会话 %s 任务完成", chat_id)
+        # 每个会话独立排队，保证消息串行处理
+        with self._sessions_lock:
+            session = self._sessions[chat_id]
+        self._executor.submit(session.enqueue, self._engine, reporter, text, chat_id)
 
 
 def _build_lark_client() -> lark.Client:
