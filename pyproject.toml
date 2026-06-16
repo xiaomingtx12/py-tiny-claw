@@ -13,6 +13,12 @@ authors = [{ name = "py-tiny-claw contributors" }]
 dependencies = []
 
 [project.optional-dependencies]
+anthropic = ["anthropic>=0.72"]
+openai-compatible = ["openai>=2.0"]
+llm = [
+    "anthropic>=0.72",
+    "openai>=2.0",
+]
 dev = [
     "pytest>=8.0",
     "ruff>=0.6",

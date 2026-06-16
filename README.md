@@ -43,4 +43,48 @@ claw --prompt "列出文件" --dir .
 PYTHONPATH=src python -m pytest
 ```
 
-当前阶段使用 `MockProvider`，不需要配置 API Key。
+当前阶段默认使用 `MockProvider`，不需要配置 API Key。
+
+## 真实 Provider
+
+项目会自动读取根目录 `.env`。可以先复制示例文件：
+
+```bash
+cp .env.example .env
+```
+
+`.env` 已被 `.gitignore` 忽略，请不要提交真实 API Key。
+
+安装 Anthropic Provider 依赖：
+
+```bash
+pip install -e ".[anthropic]"
+```
+
+设置环境变量后运行：
+
+```bash
+set ANTHROPIC_API_KEY=你的_API_KEY
+python main.py --provider anthropic --prompt "列出文件"
+```
+
+安装 OpenAI 兼容 Provider 依赖：
+
+```bash
+pip install -e ".[openai-compatible]"
+```
+
+智谱示例：
+
+```bash
+set ZHIPU_API_KEY=你的_API_KEY
+python main.py --provider openai-compatible --model glm-4.5-air --prompt "列出文件"
+```
+
+千问示例：
+
+```bash
+# .env 中配置 QWEN_API_KEY 后
+python main.py --provider qwen --prompt "列出文件"
+python main.py --provider qwen --model qwen-max --prompt "读取 README.md"
+```
