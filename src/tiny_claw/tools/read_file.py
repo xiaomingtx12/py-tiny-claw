@@ -1,0 +1,50 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from tiny_claw.schema import ToolDefinition
+
+from .registry import BaseTool
+
+
+class ReadFileTool(BaseTool):
+    def __init__(self, work_dir: Path, max_chars: int = 20_000) -> None:
+        self.work_dir = work_dir.resolve()
+        self.max_chars = max_chars
+
+    @property
+    def name(self) -> str:
+        return "read_file"
+
+    def definition(self) -> ToolDefinition:
+        return ToolDefinition(
+            name=self.name,
+            description="读取工作区内的文本文件，请使用相对路径。",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "相对工作区的文件路径，例如 README.md",
+                    }
+                },
+                "required": ["path"],
+            },
+        )
+
+    def execute(self, arguments: dict[str, Any]) -> str:
+        raw_path = arguments.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise ValueError("path 必须是非空字符串")
+
+        target = (self.work_dir / raw_path).resolve()
+        if target != self.work_dir and self.work_dir not in target.parents:
+            raise PermissionError("路径超出了工作区范围")
+        if not target.is_file():
+            raise FileNotFoundError(raw_path)
+
+        content = target.read_text(encoding="utf-8")
+        if len(content) > self.max_chars:
+            return content[: self.max_chars] + "\n...[truncated]"
+        return content
