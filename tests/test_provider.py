@@ -10,7 +10,7 @@ def test_create_mock_provider() -> None:
 
 def test_provider_configs_have_default_models() -> None:
     assert anthropic_config().model == "claude-opus-4-8"
-    assert openai_compatible_config().model == "glm-4.5-air"
+    assert openai_compatible_config().model == "glm-4.7"
     assert qwen_config().model == "qwen-plus"
 
 

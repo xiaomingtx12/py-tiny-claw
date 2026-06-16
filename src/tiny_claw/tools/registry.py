@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import logging
 from abc import ABC, abstractmethod
 from typing import Any
 
 from tiny_claw.schema import ToolCall, ToolDefinition, ToolResult
+
+logger = logging.getLogger(__name__)
 
 
 class BaseTool(ABC):
@@ -26,7 +29,10 @@ class ToolRegistry:
         self._tools: dict[str, BaseTool] = {}
 
     def register(self, tool: BaseTool) -> None:
+        if tool.name in self._tools:
+            logger.warning("工具 %r 已经被注册，将被覆盖。", tool.name)
         self._tools[tool.name] = tool
+        logger.info("成功挂载工具: %s", tool.name)
 
     def get_available_tools(self) -> list[ToolDefinition]:
         return [tool.definition() for tool in self._tools.values()]

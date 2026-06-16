@@ -1,7 +1,8 @@
 {
   "permissions": {
     "allow": [
-      "Bash(PYTHONPATH=src python -m pytest)"
+      "Bash(PYTHONPATH=src python -m pytest)",
+      "Bash(python -m pytest)"
     ]
   }
 }

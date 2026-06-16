@@ -9,7 +9,7 @@ from .registry import BaseTool
 
 
 class ReadFileTool(BaseTool):
-    def __init__(self, work_dir: Path, max_chars: int = 20_000) -> None:
+    def __init__(self, work_dir: Path, max_chars: int = 8_000) -> None:
         self.work_dir = work_dir.resolve()
         self.max_chars = max_chars
 
@@ -46,5 +46,5 @@ class ReadFileTool(BaseTool):
 
         content = target.read_text(encoding="utf-8")
         if len(content) > self.max_chars:
-            return content[: self.max_chars] + "\n...[truncated]"
+            return content[: self.max_chars] + f"\n\n...[由于内容过长，已被系统截断至前 {self.max_chars} 个字符]..."
         return content
