@@ -32,9 +32,12 @@ class MockProvider(LLMProvider):
                 return Message(role=Role.ASSISTANT, content="我已经拿到了工具观察结果，下一步应该总结并结束任务。")
             return Message(role=Role.ASSISTANT, content="我会先分析任务目标，再选择合适工具执行。")
 
-        latest_tool_message = next((message for message in reversed(messages) if message.role == Role.TOOL), None)
-        if latest_tool_message is not None:
-            return Message(role=Role.ASSISTANT, content=f"已收到观察结果，最终回答：\n{latest_tool_message.content}")
+        latest_tool_messages = [message for message in reversed(messages) if message.role == Role.TOOL]
+        if latest_tool_messages:
+            if len(latest_tool_messages) == 1:
+                return Message(role=Role.ASSISTANT, content=f"已收到观察结果，最终回答：\n{latest_tool_messages[0].content}")
+            combined = "\n---\n".join(m.content for m in reversed(latest_tool_messages))
+            return Message(role=Role.ASSISTANT, content=f"已收到观察结果，最终回答：\n{combined}")
 
         lowered = user_message.content.lower()
         if any(word in lowered for word in ("read", "读取", "读")) and "read_file" in available_names:
@@ -87,6 +90,17 @@ class MockProvider(LLMProvider):
                             "new_text": "new",
                         },
                     )
+                ],
+            )
+
+        if any(word in lowered for word in ("列出所有", "所有文件", "多个文件")) and "read_file" in available_names:
+            return Message(
+                role=Role.ASSISTANT,
+                content="我需要同时读取多个文件以收集信息。",
+                tool_calls=[
+                    ToolCall(id=f"call_{uuid4().hex[:8]}", name="read_file", arguments={"path": "a.txt"}),
+                    ToolCall(id=f"call_{uuid4().hex[:8]}", name="read_file", arguments={"path": "b.txt"}),
+                    ToolCall(id=f"call_{uuid4().hex[:8]}", name="read_file", arguments={"path": "c.txt"}),
                 ],
             )
 

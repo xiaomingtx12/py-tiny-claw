@@ -141,7 +141,7 @@ def test_bash_tool_executes_command(tmp_path: Path) -> None:
 def test_bash_tool_respects_timeout(tmp_path: Path) -> None:
     tool = BashTool(tmp_path, timeout=1)
 
-    output = tool.execute({"command": "sleep 5"})
+    output = tool.execute({"command": "python -c \"import time; time.sleep(5)\""})
 
     assert "超时" in output
 
@@ -245,3 +245,33 @@ def test_edit_file_reports_not_found(tmp_path: Path) -> None:
         assert "未找到" in str(exc)
     else:
         raise AssertionError("expected ValueError")
+
+
+def test_parallel_tool_execution(tmp_path: Path) -> None:
+    """引擎并行执行多个工具调用，结果按原始顺序排列。"""
+    (tmp_path / "a.txt").write_text("AAA", encoding="utf-8")
+    (tmp_path / "b.txt").write_text("BBB", encoding="utf-8")
+    (tmp_path / "c.txt").write_text("CCC", encoding="utf-8")
+
+    messages = build_engine(tmp_path).run("列出所有文件")
+
+    tool_messages = [m for m in messages if m.role == Role.TOOL]
+    assert len(tool_messages) == 3
+    assert "AAA" in tool_messages[0].content
+    assert "BBB" in tool_messages[1].content
+    assert "CCC" in tool_messages[2].content
+
+
+def test_parallel_tool_results_preserved_in_context(tmp_path: Path) -> None:
+    """并行工具执行结果被完整保留在上下文中。"""
+    (tmp_path / "a.txt").write_text("file-a", encoding="utf-8")
+    (tmp_path / "b.txt").write_text("file-b", encoding="utf-8")
+    (tmp_path / "c.txt").write_text("file-c", encoding="utf-8")
+
+    messages = build_engine(tmp_path).run("列出所有文件")
+
+    assert messages[-1].role == Role.ASSISTANT
+    final = messages[-1].content
+    assert "file-a" in final
+    assert "file-b" in final
+    assert "file-c" in final

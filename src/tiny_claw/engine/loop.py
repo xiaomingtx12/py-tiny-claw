@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from tiny_claw.provider import LLMProvider
@@ -53,16 +54,25 @@ class AgentEngine:
                 print(f"[引擎] 第 {turn} 轮：任务完成")
                 return messages
 
-            print(f"[引擎] 第 {turn} 轮：执行 {len(response.tool_calls)} 个工具调用")
-            for call in response.tool_calls:
-                print(f"[工具:{call.name}] 参数={call.arguments}")
-                result = self.registry.execute(call)
-                status = "失败" if result.is_error else "成功"
-                print(f"[工具:{call.name}] {status}，输出 {len(result.output)} 个字符")
-                messages.append(
-                    Message(
+            print(f"[引擎] 第 {turn} 轮：并发执行 {len(response.tool_calls)} 个工具调用")
+            results: list[Message] = [None] * len(response.tool_calls)  # type: ignore[list-item]
+
+            with ThreadPoolExecutor(max_workers=len(response.tool_calls)) as executor:
+                future_to_idx = {
+                    executor.submit(self.registry.execute, call): idx
+                    for idx, call in enumerate(response.tool_calls)
+                }
+                for future in future_to_idx:
+                    idx = future_to_idx[future]
+                    call = response.tool_calls[idx]
+                    result = future.result()
+                    status = "失败" if result.is_error else "成功"
+                    print(f"[工具:{call.name}] {status}，输出 {len(result.output)} 个字符")
+                    results[idx] = Message(
                         role=Role.TOOL,
                         content=result.output,
                         tool_call_id=result.tool_call_id,
                     )
-                )
+
+            for obs in results:
+                messages.append(obs)
