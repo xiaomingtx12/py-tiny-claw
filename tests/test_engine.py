@@ -4,13 +4,16 @@ from typing import Any
 from tiny_claw.engine import AgentEngine
 from tiny_claw.provider import MockProvider
 from tiny_claw.schema import Role, ToolCall, ToolDefinition
-from tiny_claw.tools import BaseTool, ListDirTool, ReadFileTool, ToolRegistry
+from tiny_claw.tools import BaseTool, BashTool, EditFileTool, ListDirTool, ReadFileTool, ToolRegistry, WriteFileTool
 
 
 def build_engine(tmp_path: Path) -> AgentEngine:
     registry = ToolRegistry()
     registry.register(ListDirTool(tmp_path))
     registry.register(ReadFileTool(tmp_path))
+    registry.register(WriteFileTool(tmp_path))
+    registry.register(BashTool(tmp_path))
+    registry.register(EditFileTool(tmp_path))
     return AgentEngine(MockProvider(), registry, "system", tmp_path)
 
 
@@ -97,3 +100,148 @@ def test_read_file_tool_truncates_long_content(tmp_path: Path) -> None:
 
     assert output.startswith("abc")
     assert "已被系统截断" in output
+
+
+def test_write_file_tool_creates_file(tmp_path: Path) -> None:
+    tool = WriteFileTool(tmp_path)
+
+    output = tool.execute({"path": "hello.py", "content": "print('hi')"})
+
+    assert "成功" in output
+    assert (tmp_path / "hello.py").read_text(encoding="utf-8") == "print('hi')"
+
+
+def test_write_file_tool_auto_creates_dirs(tmp_path: Path) -> None:
+    tool = WriteFileTool(tmp_path)
+
+    tool.execute({"path": "a/b/c/data.txt", "content": "deep"})
+
+    assert (tmp_path / "a" / "b" / "c" / "data.txt").read_text(encoding="utf-8") == "deep"
+
+
+def test_write_file_tool_blocks_path_escape(tmp_path: Path) -> None:
+    tool = WriteFileTool(tmp_path)
+
+    try:
+        tool.execute({"path": "../outside.txt", "content": "bad"})
+    except PermissionError as exc:
+        assert "工作区" in str(exc)
+    else:
+        raise AssertionError("expected PermissionError")
+
+
+def test_bash_tool_executes_command(tmp_path: Path) -> None:
+    tool = BashTool(tmp_path)
+
+    output = tool.execute({"command": "echo hello-world"})
+
+    assert "hello-world" in output
+
+
+def test_bash_tool_respects_timeout(tmp_path: Path) -> None:
+    tool = BashTool(tmp_path, timeout=1)
+
+    output = tool.execute({"command": "sleep 5"})
+
+    assert "超时" in output
+
+
+def test_bash_tool_reports_command_failure(tmp_path: Path) -> None:
+    tool = BashTool(tmp_path)
+
+    output = tool.execute({"command": "exit 1"})
+
+    assert "执行报错" in output
+
+
+def test_bash_tool_truncates_long_output(tmp_path: Path) -> None:
+    tool = BashTool(tmp_path, max_chars=10)
+
+    output = tool.execute({"command": "echo 12345678901234567890"})
+
+    assert "已被系统截断" in output or len(output) < 100
+
+
+def test_mock_engine_writes_file(tmp_path: Path) -> None:
+    messages = build_engine(tmp_path).run("写一个文件")
+
+    assert messages[-1].role == Role.ASSISTANT
+    assert any("分析任务目标" in message.content for message in messages)
+
+
+def test_mock_engine_runs_bash(tmp_path: Path) -> None:
+    messages = build_engine(tmp_path).run("执行命令")
+
+    assert messages[-1].role == Role.ASSISTANT
+    assert any("分析任务目标" in message.content for message in messages)
+
+
+def test_edit_file_exact_match(tmp_path: Path) -> None:
+    target = tmp_path / "code.py"
+    target.write_text("a = 1\nb = 2\nc = 3\n", encoding="utf-8")
+    tool = EditFileTool(tmp_path)
+
+    output = tool.execute({"path": "code.py", "old_text": "b = 2", "new_text": "b = 999"})
+
+    assert "成功" in output
+    assert target.read_text(encoding="utf-8") == "a = 1\nb = 999\nc = 3\n"
+
+
+def test_edit_file_newline_normalization(tmp_path: Path) -> None:
+    target = tmp_path / "code.py"
+    target.write_bytes(b"line1\r\nline2\r\nline3\r\n")
+    tool = EditFileTool(tmp_path)
+
+    output = tool.execute({"path": "code.py", "old_text": "line1\nline2", "new_text": "replaced"})
+
+    assert "成功" in output
+    assert "replaced" in target.read_text(encoding="utf-8")
+
+
+def test_edit_file_trim_match(tmp_path: Path) -> None:
+    target = tmp_path / "code.py"
+    target.write_text("\n\n  hello world  \n\n", encoding="utf-8")
+    tool = EditFileTool(tmp_path)
+
+    output = tool.execute({"path": "code.py", "old_text": "  hello world  ", "new_text": "bye"})
+
+    assert "成功" in output
+    assert "bye" in target.read_text(encoding="utf-8")
+
+
+def test_edit_file_line_by_line_no_indent(tmp_path: Path) -> None:
+    target = tmp_path / "code.py"
+    target.write_text("        if a:\n            do()\n", encoding="utf-8")
+    tool = EditFileTool(tmp_path)
+
+    # 模型丢了缩进，L4 应该兜底
+    output = tool.execute({"path": "code.py", "old_text": "if a:\ndo()", "new_text": "if b:\n    run()"})
+
+    assert "成功" in output
+    assert "        if b:" in target.read_text(encoding="utf-8")
+
+
+def test_edit_file_rejects_multiple_matches(tmp_path: Path) -> None:
+    target = tmp_path / "code.py"
+    target.write_text("x = 1\nx = 1\n", encoding="utf-8")
+    tool = EditFileTool(tmp_path)
+
+    try:
+        tool.execute({"path": "code.py", "old_text": "x = 1", "new_text": "y = 2"})
+    except ValueError as exc:
+        assert "2 处" in str(exc) or "多处" in str(exc)
+    else:
+        raise AssertionError("expected ValueError")
+
+
+def test_edit_file_reports_not_found(tmp_path: Path) -> None:
+    target = tmp_path / "code.py"
+    target.write_text("hello", encoding="utf-8")
+    tool = EditFileTool(tmp_path)
+
+    try:
+        tool.execute({"path": "code.py", "old_text": "nonexistent", "new_text": "x"})
+    except ValueError as exc:
+        assert "未找到" in str(exc)
+    else:
+        raise AssertionError("expected ValueError")

@@ -47,6 +47,49 @@ class MockProvider(LLMProvider):
                 ],
             )
 
+        if any(word in lowered for word in ("write", "写入", "写", "创建")) and "write_file" in available_names:
+            return Message(
+                role=Role.ASSISTANT,
+                content="我需要写入文件，因此调用 write_file 工具。",
+                tool_calls=[
+                    ToolCall(
+                        id=f"call_{uuid4().hex[:8]}",
+                        name="write_file",
+                        arguments={"path": "output.txt", "content": "mock output"},
+                    )
+                ],
+            )
+
+        if any(word in lowered for word in ("bash", "shell", "命令", "执行", "运行", "run")) and "bash" in available_names:
+            return Message(
+                role=Role.ASSISTANT,
+                content="我需要执行命令，因此调用 bash 工具。",
+                tool_calls=[
+                    ToolCall(
+                        id=f"call_{uuid4().hex[:8]}",
+                        name="bash",
+                        arguments={"command": "echo hello"},
+                    )
+                ],
+            )
+
+        if any(word in lowered for word in ("edit", "修改", "替换", "replace")) and "edit_file" in available_names:
+            return Message(
+                role=Role.ASSISTANT,
+                content="我需要修改文件，因此调用 edit_file 工具。",
+                tool_calls=[
+                    ToolCall(
+                        id=f"call_{uuid4().hex[:8]}",
+                        name="edit_file",
+                        arguments={
+                            "path": "dummy.txt",
+                            "old_text": "old",
+                            "new_text": "new",
+                        },
+                    )
+                ],
+            )
+
         if "list_dir" in available_names:
             return Message(
                 role=Role.ASSISTANT,

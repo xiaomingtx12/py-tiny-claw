@@ -11,7 +11,7 @@ from tiny_claw.config import load_env_file
 from tiny_claw.context import load_system_prompt
 from tiny_claw.engine import AgentEngine
 from tiny_claw.provider import MockProvider, anthropic_config, openai_compatible_config, qwen_config
-from tiny_claw.tools import ListDirTool, ReadFileTool, ToolRegistry
+from tiny_claw.tools import BashTool, EditFileTool, ListDirTool, ReadFileTool, ToolRegistry, WriteFileTool
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -64,6 +64,9 @@ def main(argv: list[str] | None = None) -> int:
     registry = ToolRegistry()
     registry.register(ListDirTool(work_dir))
     registry.register(ReadFileTool(work_dir))
+    registry.register(WriteFileTool(work_dir))
+    registry.register(BashTool(work_dir))
+    registry.register(EditFileTool(work_dir))
 
     engine = AgentEngine(
         provider=create_provider(args.provider, args.model),
