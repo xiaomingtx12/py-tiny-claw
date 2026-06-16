@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -26,6 +27,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="选择模型 Provider，默认：mock",
     )
     parser.add_argument("--model", help="覆盖 Provider 默认模型")
+    parser.add_argument(
+        "--mode",
+        choices=["cli", "feishu", "feishu-ws"],
+        default="cli",
+        help="运行模式：cli 终端交互 / feishu 飞书 Webhook / feishu-ws 飞书 WebSocket 长连接 (默认 cli)",
+    )
+    parser.add_argument("--port", type=int, default=48080, help="飞书模式 HTTP 端口 (默认 48080)")
     return parser
 
 
@@ -58,6 +66,17 @@ def create_provider(provider_name: str, model: str | None):
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.mode == "feishu":
+        return _main_feishu(args)
+
+    if args.mode == "feishu-ws":
+        return _main_feishu_ws(args)
+
+    return _main_cli(args)
+
+
+def _main_cli(args: argparse.Namespace) -> int:
     work_dir = Path(args.dir).resolve()
     load_project_env(work_dir)
 
@@ -76,6 +95,84 @@ def main(argv: list[str] | None = None) -> int:
         enable_thinking=not args.no_thinking,
     )
     engine.run(args.prompt)
+
+    return 0
+
+
+def _main_feishu(args: argparse.Namespace) -> int:
+    """飞书机器人模式：启动 FastAPI HTTP 服务，监听飞书 Webhook 回调。"""
+    from tiny_claw.reporter import get_feishu_bot
+
+    FeishuBot = get_feishu_bot()
+
+    work_dir = Path(args.dir).resolve()
+    load_project_env(work_dir)
+
+    registry = ToolRegistry()
+    registry.register(ListDirTool(work_dir))
+    registry.register(ReadFileTool(work_dir))
+    registry.register(WriteFileTool(work_dir))
+    registry.register(BashTool(work_dir))
+    registry.register(EditFileTool(work_dir))
+
+    engine = AgentEngine(
+        provider=create_provider(args.provider, args.model),
+        registry=registry,
+        system_prompt=load_system_prompt(work_dir),
+        work_dir=work_dir,
+        enable_thinking=not args.no_thinking,
+    )
+
+    bot = FeishuBot(engine)
+    import uvicorn
+
+    verify_token = os.getenv("FEISHU_VERIFY_TOKEN", "")
+    encrypt_key = os.getenv("FEISHU_ENCRYPT_KEY", "") or None
+    app = bot.create_app(verify_token, encrypt_key)
+    uvicorn.run(app, host="0.0.0.0", port=args.port)
+
+    return 0
+
+
+def _main_feishu_ws(args: argparse.Namespace) -> int:
+    """飞书 WebSocket 长连接模式：主动连接飞书服务器，无需公网 IP。"""
+    import logging
+
+    from tiny_claw.reporter import get_feishu_bot
+
+    FeishuBot = get_feishu_bot()
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(name)s] %(message)s",
+        datefmt="%H:%M:%S",
+    )
+
+    work_dir = Path(args.dir).resolve()
+    load_project_env(work_dir)
+
+    registry = ToolRegistry()
+    registry.register(ListDirTool(work_dir))
+    registry.register(ReadFileTool(work_dir))
+    registry.register(WriteFileTool(work_dir))
+    registry.register(BashTool(work_dir))
+    registry.register(EditFileTool(work_dir))
+
+    engine = AgentEngine(
+        provider=create_provider(args.provider, args.model),
+        registry=registry,
+        system_prompt=load_system_prompt(work_dir),
+        work_dir=work_dir,
+        enable_thinking=not args.no_thinking,
+    )
+
+    bot = FeishuBot(engine)
+    verify_token = os.getenv("FEISHU_VERIFY_TOKEN", "")
+    encrypt_key = os.getenv("FEISHU_ENCRYPT_KEY", "") or None
+    ws_client = bot.create_ws_client(verify_token, encrypt_key)
+    logger = __import__("logging").getLogger(__name__)
+    logger.info("🚀 py-tiny-claw 飞书 WebSocket 长连接模式启动中...")
+    ws_client.start()
 
     return 0
 

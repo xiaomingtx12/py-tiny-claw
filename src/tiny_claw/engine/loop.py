@@ -8,6 +8,8 @@ from tiny_claw.schema import Message, Role
 from tiny_claw.thinking import ThinkingStage
 from tiny_claw.tools import ToolRegistry
 
+from tiny_claw.reporter import Reporter, TerminalReporter
+
 
 class AgentEngine:
     def __init__(
@@ -25,7 +27,10 @@ class AgentEngine:
         self.enable_thinking = enable_thinking
         self.thinking_stage = ThinkingStage(provider)
 
-    def run(self, user_prompt: str) -> list[Message]:
+    def run(self, user_prompt: str, reporter: Reporter | None = None) -> list[Message]:
+        if reporter is None:
+            reporter = TerminalReporter()
+
         print(f"[引擎] 工作区: {self.work_dir}")
         messages = [
             Message(role=Role.SYSTEM, content=self.system_prompt),
@@ -38,6 +43,7 @@ class AgentEngine:
             print(f"[引擎] 第 {turn} 轮：开始推理")
             if self.enable_thinking:
                 print(f"[引擎] 第 {turn} 轮：Thinking 阶段，暂时移除工具")
+                reporter.on_thinking()
                 thinking = self.thinking_stage.run(messages)
                 if thinking.content:
                     print(f"[思考] {thinking.content}")
@@ -48,7 +54,7 @@ class AgentEngine:
             messages.append(response)
 
             if response.content:
-                print(f"[助手] {response.content}")
+                reporter.on_message(response.content)
 
             if not response.tool_calls:
                 print(f"[引擎] 第 {turn} 轮：任务完成")
@@ -65,9 +71,9 @@ class AgentEngine:
                 for future in future_to_idx:
                     idx = future_to_idx[future]
                     call = response.tool_calls[idx]
+                    reporter.on_tool_call(call.name, call.arguments)
                     result = future.result()
-                    status = "失败" if result.is_error else "成功"
-                    print(f"[工具:{call.name}] {status}，输出 {len(result.output)} 个字符")
+                    reporter.on_tool_result(call.name, result.output, result.is_error)
                     results[idx] = Message(
                         role=Role.TOOL,
                         content=result.output,
