@@ -17,6 +17,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="claw", description="运行 py-tiny-claw Agent Harness。")
     parser.add_argument("--prompt", default="列出文件", help="交给 Agent 执行的任务描述，默认：列出文件")
     parser.add_argument("--dir", default=".", help="Agent 工作区目录")
+    parser.add_argument("--no-thinking", action="store_true", help="关闭每轮行动前的慢思考阶段")
     return parser
 
 
@@ -33,6 +34,7 @@ def main(argv: list[str] | None = None) -> int:
         registry=registry,
         system_prompt=load_system_prompt(work_dir),
         work_dir=work_dir,
+        enable_thinking=not args.no_thinking,
     )
     engine.run(args.prompt)
 

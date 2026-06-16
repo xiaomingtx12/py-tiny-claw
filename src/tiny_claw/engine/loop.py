@@ -4,6 +4,7 @@ from pathlib import Path
 
 from tiny_claw.provider import LLMProvider
 from tiny_claw.schema import Message, Role
+from tiny_claw.thinking import ThinkingStage
 from tiny_claw.tools import ToolRegistry
 
 
@@ -14,11 +15,14 @@ class AgentEngine:
         registry: ToolRegistry,
         system_prompt: str,
         work_dir: Path,
+        enable_thinking: bool = True,
     ) -> None:
         self.provider = provider
         self.registry = registry
         self.system_prompt = system_prompt
         self.work_dir = work_dir.resolve()
+        self.enable_thinking = enable_thinking
+        self.thinking_stage = ThinkingStage(provider)
 
     def run(self, user_prompt: str) -> list[Message]:
         print(f"[引擎] 工作区: {self.work_dir}")
@@ -31,6 +35,14 @@ class AgentEngine:
         while True:
             turn += 1
             print(f"[引擎] 第 {turn} 轮：开始推理")
+            if self.enable_thinking:
+                print(f"[引擎] 第 {turn} 轮：Thinking 阶段，暂时移除工具")
+                thinking = self.thinking_stage.run(messages)
+                if thinking.content:
+                    print(f"[思考] {thinking.content}")
+                    messages.append(thinking)
+
+            print(f"[引擎] 第 {turn} 轮：Action 阶段，恢复工具")
             response = self.provider.generate(messages, self.registry.get_available_tools())
             messages.append(response)
 

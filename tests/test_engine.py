@@ -21,6 +21,7 @@ def test_mock_engine_reads_file(tmp_path: Path) -> None:
 
     assert messages[-1].role == Role.ASSISTANT
     assert "hello claw" in messages[-1].content
+    assert any("分析任务目标" in message.content for message in messages)
 
 
 def test_mock_engine_lists_workspace(tmp_path: Path) -> None:

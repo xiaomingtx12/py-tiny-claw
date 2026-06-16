@@ -24,14 +24,21 @@ class MockProvider(LLMProvider):
         available_tools: Sequence[ToolDefinition],
     ) -> Message:
         last = messages[-1]
+        user_message = next((message for message in reversed(messages) if message.role == Role.USER and not message.tool_call_id), last)
         available_names = {tool.name for tool in available_tools}
 
-        if last.role == Role.TOOL:
-            return Message(role=Role.ASSISTANT, content=f"已收到观察结果，最终回答：\n{last.content}")
+        if not available_tools:
+            if last.role == Role.TOOL:
+                return Message(role=Role.ASSISTANT, content="我已经拿到了工具观察结果，下一步应该总结并结束任务。")
+            return Message(role=Role.ASSISTANT, content="我会先分析任务目标，再选择合适工具执行。")
 
-        lowered = last.content.lower()
-        if last.role == Role.USER and any(word in lowered for word in ("read", "读取", "读")) and "read_file" in available_names:
-            path = _extract_read_path(last.content)
+        latest_tool_message = next((message for message in reversed(messages) if message.role == Role.TOOL), None)
+        if latest_tool_message is not None:
+            return Message(role=Role.ASSISTANT, content=f"已收到观察结果，最终回答：\n{latest_tool_message.content}")
+
+        lowered = user_message.content.lower()
+        if any(word in lowered for word in ("read", "读取", "读")) and "read_file" in available_names:
+            path = _extract_read_path(user_message.content)
             return Message(
                 role=Role.ASSISTANT,
                 content="我需要读取文件，因此调用 read_file 工具。",
@@ -40,7 +47,7 @@ class MockProvider(LLMProvider):
                 ],
             )
 
-        if last.role == Role.USER and "list_dir" in available_names:
+        if "list_dir" in available_names:
             return Message(
                 role=Role.ASSISTANT,
                 content="我需要查看工作区，因此调用 list_dir 工具。",
