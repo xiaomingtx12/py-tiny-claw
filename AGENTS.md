@@ -46,7 +46,8 @@ src/tiny_claw/
 ├── __main__.py             # python -m tiny_claw 入口
 ├── config/                 # 环境变量加载等本地配置
 ├── engine/                 # 核心引擎层
-│   └── loop.py             # AgentEngine / Main Loop
+│   ├── loop.py             # AgentEngine / Main Loop
+│   └── reminder.py         # System Reminders（防死循环）
 ├── schema/                 # 公共数据结构层
 │   └── message.py          # Role / Message / ToolCall / ToolResult / ToolDefinition
 ├── provider/               # LLM Provider 抽象与实现
@@ -304,5 +305,6 @@ PYTHONPATH=src python -m pytest
 - 12：Context Compaction（阶梯降级：远期 Masking + 短期 Head-Tail Truncation）
 - 13：Plan Mode（状态外部化：PLAN.md / TODO.md 断点续传）
 - 14：Error Recovery（工具报错时注入"系统救援指南"）
+- 15：System Reminders（连续失败 N 次时注入"打断 User 消息"防死循环）
 
 后续继续按 `ref_docs` 顺序推进。每一章先写 `docs/`，再实现代码；改完后**只跑相关测试文件**。

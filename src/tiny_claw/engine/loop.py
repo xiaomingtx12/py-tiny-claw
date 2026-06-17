@@ -12,6 +12,8 @@ from tiny_claw.tools import ToolRegistry
 
 from tiny_claw.reporter import Reporter, TerminalReporter
 
+from .reminder import ReminderInjector
+
 
 class AgentEngine:
     def __init__(
@@ -22,6 +24,7 @@ class AgentEngine:
         compactor: Compactor | None = None,
         plan_mode: bool = False,
         recovery: RecoveryManager | None = None,
+        reminder: ReminderInjector | None = None,
     ) -> None:
         """注意：Engine 不再持有 work_dir 和 composer，这些现在跟随 Session。
 
@@ -37,6 +40,10 @@ class AgentEngine:
         `recovery` 为可选参数；传入后会在工具执行报错时给 ToolResult 追加"系统
         救援指南"（参考 docs/18-error-recovery.md），让大模型不再机械面对原始堆栈。
         默认自动创建一个 RecoveryManager，开箱即用。
+
+        `reminder` 为可选参数；传入后会在连续失败 N 次时向 Session 追加 [SYSTEM
+        REMINDER 警告] User 消息（参考 docs/19-system-reminders.md），利用近因
+        偏差打断死循环。默认自动创建一个 ReminderInjector。
         """
         self.provider = provider
         self.registry = registry
@@ -45,6 +52,7 @@ class AgentEngine:
         self.compactor = compactor
         self.plan_mode = plan_mode
         self.recovery = recovery if recovery is not None else RecoveryManager()
+        self.reminder = reminder if reminder is not None else ReminderInjector()
 
     def _protect(self, context_history: list[Message]) -> list[Message]:
         """在送进 Provider 之前对 context_history 做压缩（如果配置了 compactor）。"""
@@ -124,6 +132,11 @@ class AgentEngine:
             print(f"[引擎] 第 {turn} 轮：并发执行 {len(response.tool_calls)} 个工具调用")
             results: list[Message] = [None] * len(response.tool_calls)  # type: ignore[list-item]
 
+            # 记录"最后一个"被处理的工具调用 + 它的执行结果，供 ReminderInjector 判定。
+            # 简化设计：并发场景下仅以第一个被 future 解析到的 call+result 为判定依据。
+            # 用 mutable container 避免线程间共享裸变量的麻烦。
+            last_state: list[tuple] = [None]  # type: ignore[type-arg]
+
             with ThreadPoolExecutor(max_workers=len(response.tool_calls)) as executor:
                 future_to_idx = {
                     executor.submit(self.registry.execute, call): idx
@@ -151,9 +164,28 @@ class AgentEngine:
                         tool_call_id=result.tool_call_id,
                     )
 
+                    # 记录第一个被处理的 call+result
+                    if last_state[0] is None:
+                        last_state[0] = (call, result)
+
             # 工具执行结果全部持久化到 Session，下一轮循环时会被取出来
             for obs in results:
                 session.append(obs)
+
+            # 【System Reminders 拦截点】
+            # 在本轮工具结果写完之后、调下一轮 Provider 之前，检测是否有死循环倾向。
+            # 如果命中阈值，追加一条 [SYSTEM REMINDER 警告] 的 User 消息到 Session 末尾，
+            # 让下一轮调用 Provider 时它能"近因地"看到这条打断指令。
+            if last_state[0] is not None:
+                last_call, last_result = last_state[0]
+                reminder_msg = self.reminder.check_and_inject(
+                    last_call.name,
+                    dict(last_call.arguments or {}),
+                    last_result.is_error,
+                )
+                if reminder_msg is not None:
+                    print(f"[引擎] 第 {turn} 轮：触发死循环干预，注入 SYSTEM REMINDER")
+                    session.append(reminder_msg)
 
     def run(
         self,
