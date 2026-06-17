@@ -11,8 +11,52 @@ if __package__ in (None, ""):
 from tiny_claw.config import load_env_file
 from tiny_claw.context import PromptComposer
 from tiny_claw.engine import AgentEngine
-from tiny_claw.provider import MockProvider, anthropic_config, openai_compatible_config, qwen_config
+from tiny_claw.provider import (
+    MockProvider,
+    anthropic_config,
+    deepseek_config,
+    minimax_config,
+    openai_compatible_config,
+    qwen_config,
+)
 from tiny_claw.tools import BashTool, EditFileTool, ListDirTool, ReadFileTool, ReadSkillTool, ToolRegistry, WriteFileTool
+
+
+# 默认挂载的 Middleware：黑名单拦截 + 灰名单人工审批
+# 参考 docs/20-middleware-approval.md
+def _default_approval_middleware(call):
+    from tiny_claw.tools.approval import is_dangerous_command
+    return is_dangerous_command(call.name, dict(call.arguments or {}))
+
+
+def _apply_permissions_config(work_dir: Path) -> None:
+    """探测 work_dir/.claw/permissions.yaml，存在则加载到全局。"""
+    from tiny_claw.human_in_the_loop import set_permissions_config
+
+    set_permissions_config(work_dir)
+
+
+def _build_middleware_chain(enable_approval: bool):
+    """构造 Middleware 链；--no-approval 时返回空链。"""
+    from tiny_claw.human_in_the_loop import build_default_chain
+
+    return build_default_chain(include_dangerous_command=enable_approval)
+
+
+def _setup_human_channel(args: argparse.Namespace) -> None:
+    """根据 mode 装配 HumanChannel + 设置为 current。"""
+    from tiny_claw.human_in_the_loop import (
+        StdinHumanChannel,
+        set_current_human_channel,
+    )
+
+    if args.mode == "cli":
+        # CLI 用 StdinHumanChannel（后台线程从 stdin 读 approve/reject）
+        set_current_human_channel(StdinHumanChannel())
+    # 飞书模式由 FeishuBot 启动时自行设置 FeishuHumanChannel
+    else:
+        # 默认也用 StdinHumanChannel 兜底（飞书未配 App 时走 CLI 审批）
+        set_current_human_channel(StdinHumanChannel())
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -28,7 +72,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--provider",
-        choices=["mock", "anthropic", "openai-compatible", "qwen"],
+        choices=["mock", "anthropic", "openai-compatible", "qwen", "minimax", "deepseek"],
         default="mock",
         help="选择模型 Provider，默认：mock",
     )
@@ -40,6 +84,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="运行模式：cli 终端交互 / feishu 飞书 Webhook / feishu-ws 飞书 WebSocket 长连接 (默认 cli)",
     )
     parser.add_argument("--port", type=int, default=48080, help="飞书模式 HTTP 端口 (默认 48080)")
+    parser.add_argument(
+        "--approval",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="开启危险命令拦截与人工审批（默认：开启）。关闭后 Middleware 不再挂起等待。",
+    )
     return parser
 
 
@@ -67,6 +117,14 @@ def create_provider(provider_name: str, model: str | None):
         from tiny_claw.provider.openai_compatible import OpenAICompatibleProvider
 
         return OpenAICompatibleProvider(qwen_config(model))
+    if provider_name == "minimax":
+        from tiny_claw.provider.openai_compatible import OpenAICompatibleProvider
+
+        return OpenAICompatibleProvider(minimax_config(model))
+    if provider_name == "deepseek":
+        from tiny_claw.provider.openai_compatible import OpenAICompatibleProvider
+
+        return OpenAICompatibleProvider(deepseek_config(model))
     raise ValueError(f"未知 Provider：{provider_name}")
 
 
@@ -85,6 +143,8 @@ def main(argv: list[str] | None = None) -> int:
 def _main_cli(args: argparse.Namespace) -> int:
     work_dir = Path(args.dir).resolve()
     load_project_env(work_dir)
+    _apply_permissions_config(work_dir)
+    _setup_human_channel(args)
 
     registry = ToolRegistry()
     registry.register(ListDirTool(work_dir))
@@ -96,6 +156,8 @@ def _main_cli(args: argparse.Namespace) -> int:
     # ReadSkillTool 需要 SkillLoader，这里只为注册工具创建临时 Composer
     composer = PromptComposer(work_dir)
     registry.register(ReadSkillTool(composer.skill_loader))
+
+    registry.set_middleware_chain(_build_middleware_chain(args.approval))
 
     engine = AgentEngine(
         provider=create_provider(args.provider, args.model),
@@ -117,6 +179,7 @@ def _main_feishu(args: argparse.Namespace) -> int:
 
     work_dir = Path(args.dir).resolve()
     load_project_env(work_dir)
+    _apply_permissions_config(work_dir)
 
     registry = ToolRegistry()
     registry.register(ListDirTool(work_dir))
@@ -127,6 +190,8 @@ def _main_feishu(args: argparse.Namespace) -> int:
 
     composer = PromptComposer(work_dir)
     registry.register(ReadSkillTool(composer.skill_loader))
+
+    registry.set_middleware_chain(_build_middleware_chain(args.approval))
 
     engine = AgentEngine(
         provider=create_provider(args.provider, args.model),
@@ -162,6 +227,7 @@ def _main_feishu_ws(args: argparse.Namespace) -> int:
 
     work_dir = Path(args.dir).resolve()
     load_project_env(work_dir)
+    _apply_permissions_config(work_dir)
 
     registry = ToolRegistry()
     registry.register(ListDirTool(work_dir))
@@ -172,6 +238,8 @@ def _main_feishu_ws(args: argparse.Namespace) -> int:
 
     composer = PromptComposer(work_dir)
     registry.register(ReadSkillTool(composer.skill_loader))
+
+    registry.set_middleware_chain(_build_middleware_chain(args.approval))
 
     engine = AgentEngine(
         provider=create_provider(args.provider, args.model),

@@ -123,6 +123,8 @@ def generate(messages, available_tools) -> Message:
 - `anthropic`：官方 Anthropic SDK，默认模型 `claude-opus-4-8`。
 - `openai-compatible`：OpenAI 兼容协议，当前默认模型来自 `OPENAI_COMPATIBLE_MODEL`，代码默认值以 `src/tiny_claw/provider/config.py` 为准。
 - `qwen`：千问快捷配置，复用 OpenAI 兼容 Provider。
+- `minimax`：minimax 大模型，复用 OpenAI 兼容 Provider（`MINIMAX_API_KEY` / `MINIMAX_BASE_URL=https://api.minimaxi.com` / `MINIMAX_MODEL=MiniMax-M2.7`）。
+- `deepseek`：DeepSeek，复用 OpenAI 兼容 Provider（`DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL=https://api.deepseek.com` / `DEEPSEEK_MODEL=deepseek-chat`）。
 
 新增 Provider 时：
 
@@ -306,5 +308,15 @@ PYTHONPATH=src python -m pytest
 - 13：Plan Mode（状态外部化：PLAN.md / TODO.md 断点续传）
 - 14：Error Recovery（工具报错时注入"系统救援指南"）
 - 15：System Reminders（连续失败 N 次时注入"打断 User 消息"防死循环）
+- 16：Middleware + Approval（高危命令拦截 + 飞书/CLI 人工审批）
+- 16 拓展：.claw/permissions.yaml（可配置 + 热加载的权限规则）
+
+> **模块归属说明**：
+> - `schema/`：跨子模块共享的"协议层"（Message、Role、ToolCall、**PermissionAction**）
+> - `human_in_the_loop/`：**人机协同**集中地（Middleware / Approval / Permissions / HumanChannel）
+> - `tools/`：工具实现（bash/edit_file/...）和**薄壳 Registry**（只做"工具路由+执行"）
+> - Registry 不知道 approval/permissions 的存在，通过 `set_middleware_chain` 注入
+> - Reporter 抽象是"单向事件流"，与"双向人类通道（HumanChannel）"解耦
+> - 唯一顶层放的是 `schema/`（多个子模块同时引用的协议）
 
 后续继续按 `ref_docs` 顺序推进。每一章先写 `docs/`，再实现代码；改完后**只跑相关测试文件**。

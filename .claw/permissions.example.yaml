@@ -1,0 +1,69 @@
+# py-tiny-claw 工作区权限配置示例
+#
+# 把此文件放在 <work_dir>/.claw/permissions.yaml
+# Agent 启动时自动加载；修改后无需重启，下次 Middleware 评估时自动重载。
+#
+# 字段说明：
+#   - tool:    工具名（bash / write_file / edit_file / read_file / list_dir / read_skill / *）
+#   - action:  三态之一 allow / ask / deny
+#   - pattern: 可选正则，匹配 args 的 JSON 序列化串
+#   - reason:  命中后注入 ToolResult 的解释文案
+#
+# 匹配规则：按声明顺序首条命中即返回。deny 优先级最高。
+
+version: 1
+rules:
+  # ===== bash =====
+  - tool: bash
+    action: deny
+    pattern: 'rm\s+(-[a-z]*f[a-z]*\s+|.*-rf)'
+    reason: "级联删除不可逆，已被系统拒绝"
+
+  - tool: bash
+    action: deny
+    pattern: '\bdd\s+if='
+    reason: "dd 写盘操作不可逆"
+
+  - tool: bash
+    action: deny
+    pattern: ':\(\)\s*\{'
+    reason: "Fork bomb"
+
+  - tool: bash
+    action: ask
+    pattern: '\bsudo\b'
+    reason: "提权操作需要人类管理员批准"
+
+  - tool: bash
+    action: ask
+    pattern: '\bchmod\s+777\b'
+    reason: "放开全部权限需要确认"
+
+  - tool: bash
+    action: ask
+    pattern: '\b(curl|wget)\s+.*\|\s*(sh|bash)'
+    reason: "远程脚本直跑是高危操作"
+
+  - tool: bash
+    action: ask
+    pattern: '\bkill\s+-9\b'
+    reason: "强杀进程需要确认"
+
+  # ===== 写类工具的敏感路径 =====
+  - tool: write_file
+    action: ask
+    pattern: '(requirements\.txt|pyproject\.toml|package\.json|Cargo\.toml|go\.mod)$'
+    reason: "修改依赖清单需要确认"
+
+  - tool: edit_file
+    action: ask
+    pattern: '(requirements\.txt|pyproject\.toml|package\.json|Cargo\.toml|go\.mod)$'
+    reason: "修改依赖清单需要确认"
+
+  # ===== 默认放行（覆盖不到时退回） =====
+  - tool: read_file
+    action: allow
+  - tool: list_dir
+    action: allow
+  - tool: read_skill
+    action: allow
