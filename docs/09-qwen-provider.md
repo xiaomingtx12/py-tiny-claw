@@ -1,17 +1,25 @@
 # 千问 Provider 与 .env 配置
 
-本文说明如何在项目中加入通义千问（Qwen）模型 Provider，并通过 `.env` 文件配置 API Key。
+## 问题
 
-## 目标
+千问提供 OpenAI 兼容接口，但用户配置时容易出现：
 
-千问提供 OpenAI 兼容接口，因此本项目不需要重新实现一套协议翻译逻辑，而是复用 `OpenAICompatibleProvider`，新增一个面向千问的配置入口。
+- 每个 Provider 各自一套环境变量名，难记
+- API Key 写在 shell 历史里、散落在多处
+- 真实 `.env` 不应提交到仓库，但需要给出 `.env.example` 引导
 
-本阶段目标：
+## 解决方案
 
-- 新增 `--provider qwen`。
-- 新增 `QWEN_API_KEY`、`QWEN_BASE_URL`、`QWEN_MODEL` 配置。
-- 项目启动时自动读取根目录 `.env`。
-- 提供 `.env.example`，真实 `.env` 继续被 `.gitignore` 忽略。
+复用 `OpenAICompatibleProvider`，新增面向千问的配置入口；同时增加轻量级 `.env` 加载器，不引入 `python-dotenv` 依赖。
+
+```text
+CLI --provider qwen
+  -> qwen_config()
+  -> OpenAICompatibleProvider(config)
+  -> OpenAI 兼容协议请求千问 API
+```
+
+这样可以避免在 Provider 层复制一套 OpenAI 兼容消息翻译逻辑。
 
 ## 环境变量
 
@@ -49,27 +57,16 @@ python main.py --provider qwen --prompt "列出文件"
 python main.py --provider qwen --model qwen-max --prompt "读取 README.md"
 ```
 
-## 实现设计
-
-```text
-CLI --provider qwen
-  -> qwen_config()
-  -> OpenAICompatibleProvider(config)
-  -> OpenAI 兼容协议请求千问 API
-```
-
-这样可以避免在 Provider 层复制一套 OpenAI 兼容消息翻译逻辑。
-
 ## .env 加载策略
 
-项目新增轻量级 `.env` 加载器，不额外引入 `python-dotenv` 依赖。
+轻量级 `.env` 加载器规则：
 
-加载规则：
+- 只读取项目根目录 `.env`
+- 忽略空行和 `#` 注释
+- 支持 `KEY=value`
+- 不覆盖系统中已经存在的环境变量
 
-- 只读取项目根目录 `.env`。
-- 忽略空行和 `#` 注释。
-- 支持 `KEY=value`。
-- 不覆盖系统中已经存在的环境变量。
+`.env` 本身继续被 `.gitignore` 忽略，提供 `.env.example` 作为示例。
 
 ## 验证方式
 

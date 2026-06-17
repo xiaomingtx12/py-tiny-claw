@@ -1,12 +1,8 @@
 # 13｜提示词组装：PromptComposer 与渐进式技能加载
 
-## 概述
+## 问题
 
-本文档对应 ref_docs/10，实现动态提示词组装系统。核心目标是将硬编码的 System Prompt 替换为模块化、可按需动态加载的 `PromptComposer`，并引入符合 Agent Skills 规范的**渐进式披露（Progressive Disclosure）**加载机制。
-
-## 背景：为什么需要动态组装
-
-在本讲之前，`AgentEngine` 的 System Prompt 只有两行硬编码中文：
+`AgentEngine` 的 System Prompt 早期只有两行硬编码中文：
 
 ```python
 DEFAULT_SYSTEM_PROMPT = """你是 py-tiny-claw，一个极简的编程 Agent Harness。
@@ -14,15 +10,15 @@ DEFAULT_SYSTEM_PROMPT = """你是 py-tiny-claw，一个极简的编程 Agent Har
 """
 ```
 
-同时 `load_system_prompt()` 虽然会尝试加载 `AGENTS.md`，但只是简单地拼接到末尾。这种方式的致命问题：
+同时 `load_system_prompt()` 虽然会尝试加载 `AGENTS.md`，但只是简单地拼接到末尾。这种方式存在三个致命问题：
 
 1. **上下文膨胀**：无论当前任务是否需要，所有规范一次性注入
 2. **无法扩展**：新增技能意味着修改代码，无法由用户在工作区自行配置
 3. **命名冲突**：`AGENTS.md` 是 Anthropic/Claude Code 的标准文件名，项目本身也需要这个文件给 Claude Code 读取，与 tiny-claw 引擎加载会产生冲突
 
-解决方案：引入 **分层动态组装** + **渐进式披露**，并改用 `CLAW.md` 作为工作区规范文件名。
+## 解决方案
 
-## 架构设计
+引入**分层动态组装** + **渐进式披露（Progressive Disclosure）**，并改用 `CLAW.md` 作为工作区规范文件名。
 
 ### 分层加载策略
 
@@ -256,6 +252,7 @@ def load_skill_body(self, name: str) -> str | None:
 ```
 
 容错设计：
+
 - 目录不存在 → `load_metadata()` 返回空字符串（不影响引擎启动）
 - 目录为空 → 无 skill 被发现，静默跳过
 - 单个 SKILL.md 解析失败 → 使用默认 Skill 值继续
@@ -522,6 +519,7 @@ uv run claw --dir /tmp/test-workspace \
 ```
 
 关键观察点：
+
 - Agent 生成的代码应符合 CLAW.md 规范（返回 JSON 格式、中文错误信息）
 - Agent 在提交代码前应主动调用 `read_skill(name="git-workflow")` 获取 Git SOP
 - git commit message 应遵循 git-workflow 技能规范（Emoji 前缀如 `🚀 feat:`）

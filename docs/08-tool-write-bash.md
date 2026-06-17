@@ -1,42 +1,33 @@
 # 06 极简工具集与 YOLO 执行哲学
 
-本文对应 `ref_docs` 第 06 章：补齐 `write_file` 和 `bash` 两大核心工具，践行极度克制的最小工具集与 YOLO（You Only Live Once）执行哲学。
+## 问题
 
-## 章节目标
+如果给 Agent 挂载几十个专用工具（`git_commit`、`npm_install`、`grep_search`……），会出现 Context Bloat：
 
-第 05 章我们已经产出 `read_file` + `list_dir` 两个感知型工具。本章需要补齐 Agent 的"肌肉层"：
+1. **成本与延迟飙升**：工具描述可能消耗数万 Token，每次请求都重复发送
+2. **注意力分散**：工具描述越多，模型对核心任务指令的注意力越弱，容易调用错误的工具
+3. **维护噩梦**：每个专用工具都需要维护反序列化和 API 请求代码
 
-1. **write_file**：在工作区边界内创建/覆盖文件。
-2. **bash**：在工作区执行任意 Shell 命令（YOLO 模式下的终极武器）。
+而最关键的是——操作系统已经提供了终极接口 Shell。Agent 不需要每个场景一个工具，借助 Shell 可以表达几乎所有执行需求。
 
-## 背景：为什么工具越少越好
+## 解决方案
 
-### Context Bloat 问题
-
-如果给 Agent 挂载几十个专用工具（`git_commit`、`npm_install`、`grep_search`……），每次 API 请求都必须把所有这些工具的 JSON Schema 发送给模型。这会导致：
-
-1. **成本与延迟飙升**：工具描述可能消耗数万 Token，每次请求都重复发送。
-2. **注意力分散**：工具描述越多，模型对核心任务指令的注意力越弱，容易调用错误的工具。
-3. **维护噩梦**：每个专用工具都需要维护反序列化和 API 请求代码。
-
-### 图灵完备的四大原语
-
-操作系统已经提供了终极接口——Shell。因此只需四个基础工具：
+补齐 Agent 的"肌肉层"，遵循"图灵完备的四大原语"：
 
 | 工具 | 用途 |
 | --- | --- |
 | `read_file` | 读取文件内容（获取环境信息） |
 | `write_file` | 创建新文件或完全覆盖文件 |
-| `edit_file` | 精准的局部代码替换（下一章实现） |
+| `edit_file` | 精准的局部代码替换（独立章节） |
 | `bash` | 执行任意 Shell 命令（终极执行器） |
 
-`bash` 是"工具之母"——不做 `git_commit` / `grep_search` / `npm_install` 专用工具，Agent 通过 Shell 自己调用一切。
+`bash` 是"工具之母"——不再做 `git_commit` / `grep_search` / `npm_install` 专用工具，Agent 通过 Shell 自己调用一切。
 
 ### YOLO 哲学
 
-在本地开发环境中，默认全权信任模型，直接在工作区执行。不做前置的黑名单/正则拦截——因为只要允许运行代码，模型总能绕过静态检查。真正出错时交给 Git 回滚。
+在本地开发环境中，默认全权信任模型，直接在工作区执行。不做前置的黑名单或正则拦截——只要允许运行代码，模型总能绕过静态检查。真正出错时交给 Git 回滚。
 
-> 注意：后续第 16 章接入企业 IM 用于线上运维时，会在 Registry Middleware 中引入 Human-in-the-loop 人工审批。
+> 接入企业 IM 用于线上运维时，会在 Registry Middleware 中引入 Human-in-the-loop 人工审批。
 
 ## Python 模块映射
 
@@ -47,7 +38,7 @@
 | 注册全部工具 | `tiny_claw.cli` | 启动时注册 read_file / write_file / bash / list_dir |
 | MockProvider 支持新工具 | `tiny_claw.provider.mock` | 识别 `write_file` / `bash` 关键字 |
 
-## write_file 工具设计
+## write_file 工具
 
 ### 接口
 
@@ -66,19 +57,19 @@ class WriteFileTool(BaseTool):
 
 ### 执行流程
 
-1. 校验 `path` 非空字符串。
-2. 校验 `content` 为字符串。
-3. 拼接工作区绝对路径，resolve 后检查是否在工作区内（防止路径穿越）。
-4. 自动创建缺失的父目录（`mkdir(parents=True, exist_ok=True)`）。
-5. 写入文件内容（UTF-8 编码）。
-6. 返回成功消息。
+1. 校验 `path` 非空字符串
+2. 校验 `content` 为字符串
+3. 拼接工作区绝对路径，resolve 后检查是否在工作区内（防止路径穿越）
+4. 自动创建缺失的父目录（`mkdir(parents=True, exist_ok=True)`）
+5. 写入文件内容（UTF-8 编码）
+6. 返回成功消息
 
 ### 安全边界
 
-- **工作区约束**：`target.resolve()` 必须在 `work_dir` 子树内，否则抛出 `PermissionError`。
-- **自动建目录**：避免模型需要先调 `bash mkdir` 再写文件，减少 Turn 数。
+- **工作区约束**：`target.resolve()` 必须在 `work_dir` 子树内，否则抛出 `PermissionError`
+- **自动建目录**：避免模型需要先调 `bash mkdir` 再写文件，减少 Turn 数
 
-## bash 工具设计
+## bash 工具
 
 ### 接口
 
@@ -107,14 +98,14 @@ YOLO 是对意图的自由，不是对底层的放纵。`bash` 内建四条防�
 
 ### 执行流程
 
-1. 校验 `command` 非空字符串。
-2. `subprocess.run(command, shell=True, capture_output=True, text=True, cwd=work_dir, timeout=30)`。
-3. 如果 `TimeoutExpired`：返回超时警告，提示模型尝试后台运行。
-4. 合并 stdout 和 stderr。
-5. 如果 `returncode != 0`：返回 `执行报错 (exit code N):\n<output>`，不抛异常。
-6. 如果输出为空：返回 `命令执行成功，无终端输出。`。
-7. 如果输出超过 `max_chars`：截断并附加提示。
-8. 否则返回完整输出。
+1. 校验 `command` 非空字符串
+2. `subprocess.run(command, shell=True, capture_output=True, text=True, cwd=work_dir, timeout=30)`
+3. 如果 `TimeoutExpired`：返回超时警告，提示模型尝试后台运行
+4. 合并 stdout 和 stderr
+5. 如果 `returncode != 0`：返回 `执行报错 (exit code N):\n<output>`，不抛异常
+6. 如果输出为空：返回 `命令执行成功，无终端输出。`
+7. 如果输出超过 `max_chars`：截断并附加提示
+8. 否则返回完整输出
 
 ### 为什么错误不抛异常
 
@@ -174,10 +165,10 @@ python main.py --provider mock --no-thinking --prompt "执行echo hello" --dir .
 
 ### 为什么 write_file 不做 diff/patch
 
-`write_file` 是全量覆盖，适合创建新文件或小文件的全量重写。对于大文件的局部修改，下一章会实现 `edit_file`（外科手术式替换）。两者各司其职：
+`write_file` 是全量覆盖，适合创建新文件或小文件的全量重写。对于大文件的局部修改，由独立的 `edit_file` 工具负责（外科手术式替换）。两者各司其职：
 
-- `write_file`：创建/覆盖，简单可靠。
-- `edit_file`：局部替换，节省 Token。
+- `write_file`：创建/覆盖，简单可靠
+- `edit_file`：局部替换，节省 Token
 
 ### 为什么 bash 用 shell=True
 

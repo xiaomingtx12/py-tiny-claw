@@ -61,7 +61,10 @@ src/tiny_claw/
 │   ├── read_file.py
 │   └── list_dir.py
 ├── context/                # Prompt / AGENTS.md 加载等上下文工程
-└── memory/                 # 文件系统记忆层
+│   ├── composer.py         # System Prompt 组装
+│   ├── skill.py            # Skill 渐进式加载
+│   └── compactor.py        # Context Compaction（阶梯降级防 OOM）
+└── memory/                 # （预留：文件系统记忆层）
 ```
 
 ## 核心模块职责
@@ -253,18 +256,26 @@ python -m pip install --upgrade pip
 
 ## 验证命令
 
-每次修改后至少运行：
+> **测试范围约定**：每完成一个功能改动，**只跑相关测试文件**，不要跑全量 `pytest`。
+> 只有用户明确要求（CI / 提 PR / 收尾验证）才跑完整套件。这样可以让单次反馈循环保持在秒级。
+
+只跑相关测试：
+
+```bash
+# 例如：改完 src/tiny_claw/context/compactor.py 后
+PYTHONPATH=src python -m pytest tests/test_context_compactor.py -v
+```
+
+只跑某个 CLI smoke：
+
+```bash
+python main.py --provider mock --prompt "读取 README.md"
+```
+
+完整套件（仅在需要时跑）：
 
 ```bash
 PYTHONPATH=src python -m pytest
-python main.py
-```
-
-如果修改 CLI 或入口，也验证：
-
-```bash
-python main.py --help
-python main.py --provider mock --prompt "读取 README.md"
 ```
 
 真实 Provider 远程调用依赖用户 API Key 和额度，自动测试不要强依赖远程 API。
@@ -286,6 +297,9 @@ python main.py --provider mock --prompt "读取 README.md"
 - 01/02：核心 Agent Loop
 - 03：Thinking 慢思考阶段 / Two-Stage ReAct
 - 04：Provider 抽象与 Anthropic/OpenAI 兼容适配
-- 额外：千问 Provider 快捷配置、`.env` 加载
+- 05/06/07/08：工具注册与并发执行（read_file / write_file / bash / edit / list_dir / read_skill）
+- 09/10：飞书集成、Reporter、PromptComposer 与 Skill 渐进式加载
+- 11：Session 物理隔离与 Working Memory 截断
+- 12：Context Compaction（阶梯降级：远期 Masking + 短期 Head-Tail Truncation）
 
-后续继续按 `ref_docs` 顺序推进。每一章先写 `docs/`，再实现代码。
+后续继续按 `ref_docs` 顺序推进。每一章先写 `docs/`，再实现代码；改完后**只跑相关测试文件**。

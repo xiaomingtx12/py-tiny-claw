@@ -6,7 +6,13 @@
       "Bash(python -m pytest tests/ -v)",
       "Bash(python main.py --provider mock --no-thinking --prompt \"所有文件\" --dir .)",
       "Bash(dir ref_docs)",
-      "Bash(uv run *)"
+      "Bash(uv run *)",
+      "Bash(PYTHONPATH=src python -m pytest tests/test_context_compactor.py -v)",
+      "Bash(PYTHONPATH=src python -m pytest tests/test_context_compactor.py::test_engine_with_compactor_masks_old_tool_result -v)",
+      "Bash(PYTHONPATH=src python -c ' *)",
+      "Bash(PYTHONPATH=src python main.py)",
+      "Bash(PYTHONPATH=src python -m pytest tests/test_engine.py tests/test_provider.py -v)",
+      "Bash(PYTHONPATH=src python -m pytest tests/test_engine.py tests/test_provider.py --tb=short)"
     ]
   }
 }

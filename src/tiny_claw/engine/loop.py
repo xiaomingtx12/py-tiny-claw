@@ -3,7 +3,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from tiny_claw.context import PromptComposer
+from tiny_claw.context import Compactor, PromptComposer
 from tiny_claw.session import Session
 from tiny_claw.provider import LLMProvider
 from tiny_claw.schema import Message, Role
@@ -19,15 +19,26 @@ class AgentEngine:
         provider: LLMProvider,
         registry: ToolRegistry,
         enable_thinking: bool = True,
+        compactor: Compactor | None = None,
     ) -> None:
         """注意：Engine 不再持有 work_dir 和 composer，这些现在跟随 Session。
 
         Engine 现在是纯执行器，无状态。同一个 Engine 可以并发处理多个 Session。
+
+        `compactor` 为可选参数；传入后会在每轮调用 Provider 之前对 context_history
+        做阶梯降级压缩（参考 docs/16-context-compaction.md），防止超长上下文撑爆 API。
         """
         self.provider = provider
         self.registry = registry
         self.enable_thinking = enable_thinking
         self.thinking_stage = ThinkingStage(provider)
+        self.compactor = compactor
+
+    def _protect(self, context_history: list[Message]) -> list[Message]:
+        """在送进 Provider 之前对 context_history 做压缩（如果配置了 compactor）。"""
+        if self.compactor is None:
+            return context_history
+        return self.compactor.compact(context_history)
 
     def run_once(
         self,
@@ -68,7 +79,8 @@ class AgentEngine:
             if self.enable_thinking:
                 print(f"[引擎] 第 {turn} 轮：Thinking 阶段，暂时移除工具")
                 reporter.on_thinking()
-                thinking = self.thinking_stage.run(context_history)
+                protected_for_thinking = self._protect(context_history)
+                thinking = self.thinking_stage.run(protected_for_thinking)
                 if thinking.content:
                     print(f"[思考] {thinking.content}")
                     # 思考结果持久化到 Session，并加入当前轮的上下文
@@ -78,7 +90,8 @@ class AgentEngine:
             # ============= Phase 2: Action =============
             print(f"[引擎] 第 {turn} 轮：Action 阶段，恢复工具")
             available_tools = self.registry.get_available_tools()
-            response = self.provider.generate(context_history, available_tools)
+            protected_for_action = self._protect(context_history)
+            response = self.provider.generate(protected_for_action, available_tools)
 
             # Action 结果持久化到 Session
             session.append(response)

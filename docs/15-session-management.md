@@ -1,23 +1,20 @@
 # 15｜会话管理：Session 物理隔离与 Working Memory
 
-## 概述
+## 问题
 
-本文档对应 ref_docs/11，实现多端并发场景下的 Session 物理隔离与 Working Memory 截断机制。
-
-## 背景
-
-在此之前，引擎每次运行都是"从零开始"的 One-shot 模式，存在以下问题：
+引擎每次运行都是"从零开始"的 One-shot 模式，存在以下问题：
 
 1. **无会话记忆**：每次运行都是全新开始，无法进行连续对话
 2. **无并发隔离**：飞书等场景下，不同群聊的消息共用同一上下文，导致大模型"精神分裂"
 3. **无边界控制**：长程任务中对话历史滚雪球，导致 Token 超限、响应超时
 
-解决方案：引入 `Session`（会话）层，实现：
-- 物理隔离：每个会话拥有独立的历史消息队列
-- 工作记忆：发送给模型时只截取最近 N 条消息
-- 并发安全：通过读写锁保证多线程下的线程安全
+## 解决方案
 
-## 架构设计
+引入 `Session`（会话）层：
+
+- **物理隔离**：每个会话拥有独立的历史消息队列
+- **工作记忆**：发送给模型时只截取最近 N 条消息
+- **并发安全**：通过读写锁保证多线程下的线程安全
 
 ### 分层架构
 
@@ -66,6 +63,7 @@ src/tiny_claw/
 在飞书 WebSocket、Webhook 等真实场景中，**同一个会话可能在极短时间内收到多条消息**，或者**不同线程同时读写同一个 Session 的历史消息**。如果没有锁保护，会发生经典的并发问题：
 
 #### 问题一：竞态条件（Race Condition）
+
 ```
 时间线：
 线程 A 读取 history = [M1, M2, M3]
@@ -77,6 +75,7 @@ src/tiny_claw/
 并发写入时，后写入的线程覆盖了先写入的结果，导致消息丢失。
 
 #### 问题二：脏读（Dirty Read）
+
 ```
 线程 A 正在执行 append(M4):
   1. 把 M4 写入到 _history 列表
@@ -92,7 +91,7 @@ src/tiny_claw/
 
 ### 2. 读写锁（RLock）的工作原理
 
-我们使用 Python 的 `threading.RLock`（可重入互斥锁）来保证并发安全：
+使用 Python 的 `threading.RLock`（可重入互斥锁）来保证并发安全：
 
 ```python
 from threading import RLock
@@ -111,7 +110,8 @@ class Session:
 | 性能 | 略好 | 基本相同 |
 | 适用场景 | 简单互斥 | 复杂调用链、递归、方法间嵌套加锁 |
 
-为什么我们需要可重入？因为未来可能在一个已加锁的方法内部调用另一个也需要加锁的方法：
+为什么需要可重入？因为未来可能在一个已加锁的方法内部调用另一个也需要加锁的方法：
+
 ```python
 def batch_append(self, msgs):
     with self._lock:  # 第一次加锁
@@ -138,6 +138,7 @@ def get_working_memory(self, limit: int = 6) -> list[Message]:
 ```
 
 **读操作也必须加锁的三个理由**：
+
 1. Python 的 `list.extend()` 虽然在 CPython 层面是原子的（GIL 保护），但 `_history` 和 `updated_at` 是两个独立变量，它们的**一致性无法由 GIL 保证**
 2. `get_working_memory` 内部的 `len()` + slice 操作中间可能被线程切换打断，读到写入一半的数据
 3. 返回 `list(...)` 而不是原列表引用，防止调用方意外修改内部状态
@@ -153,7 +154,7 @@ class SessionManager:
     def __init__(self):
         self._sessions: dict[str, Session] = {}
         self._lock = RLock()  # 第一层锁：保护 sessions 字典
-    
+
     def get_or_create(self, session_id: str, work_dir: Path) -> Session:
         with self._lock:  # ← 字典读写互斥
             if session_id in self._sessions:
@@ -177,6 +178,7 @@ SessionA._lock   SessionB._lock   SessionC._lock
 ```
 
 #### 锁粒度设计原则
+
 - ❌ **不用全局锁**保护所有 Session（否则 1000 个群聊只能串行处理，性能太差）
 - ✅ **每个 Session 独立锁**：不同群聊并行不悖，互不阻塞
 - ✅ **获取 Session 时才竞争全局锁**，而且竞争时间极短（只是一次字典查找）
@@ -214,6 +216,7 @@ SessionA._lock   SessionB._lock   SessionC._lock
 ```
 
 设计要点：
+
 1. **单 chat 串行**：同一群聊的消息按顺序处理，不会并发执行同一个 Session
 2. **跨 chat 并行**：不同群聊并行不悖，各自竞争自己的 Session 锁
 3. **排队 + 锁双重保护**：即使线程池调度乱序，Session 级别的锁是最后一道防线
@@ -260,6 +263,7 @@ while len(result) > 0:
 ### 7. AgentEngine 重构
 
 **改动前**：
+
 ```python
 def run(self, user_prompt: str, reporter=None) -> list[Message]:
     messages = [
@@ -270,6 +274,7 @@ def run(self, user_prompt: str, reporter=None) -> list[Message]:
 ```
 
 **改动后**：
+
 ```python
 def run(self, session: Session, reporter=None) -> None:
     """引擎不再接收 user_prompt，而是从 session 中恢复完整上下文。"""
@@ -282,6 +287,7 @@ def run(self, session: Session, reporter=None) -> None:
 ```
 
 核心变更点：
+
 - 引擎不再持有 `work_dir`，`work_dir` 跟随 Session
 - 引擎不再持有 `composer`，每次 run 根据 Session 的 `work_dir` 动态创建
 - 用户输入在调用 `run()` 之前先 `session.append(Message(role=USER, content=prompt))`
@@ -319,5 +325,6 @@ uv run main.py --mode feishu-ws --provider mock
 ```
 
 在飞书中同时从两个不同群聊发消息，验证：
+
 - 两个群聊的对话上下文完全隔离
 - 长程对话超过 6 轮后，早期对话会被截断遗忘

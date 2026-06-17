@@ -1,20 +1,8 @@
 # 07 容错艺术：多级模糊匹配的 Edit 工具
 
-本文对应 `ref_docs` 第 07 章：实现支持 L1-L4 降级的 `edit_file` 工具，解决大模型的缩进幻觉。
+## 问题
 
-## 章节目标
-
-`write_file` 全量覆盖在修改大文件时昂贵且易出错；`bash` + `sed` 对多行正则极不可靠。本讲实现 Agent 的"外科手术刀"——`edit_file`：
-
-- 接收 `path`、`old_text`、`new_text`。
-- 用四级模糊匹配链找到替换位置。
-- 唯一性校验：匹配多于 1 处时报错，绝不盲目替换。
-
-## 背景：大模型的"缩进幻觉"
-
-对于一个理想的 `edit` 工具，底层实现无非是 `str.replace(old_text, new_text, 1)`。但在 AI Agent 的世界里，绝对不能这么写。
-
-大模型在输出 `old_text` 时，经常犯一种极其顽固的错误——**格式幻觉**。
+`write_file` 全量覆盖在修改大文件时昂贵且易出错；`bash` + `sed` 对多行正则极不可靠。同时大模型在输出 `old_text` 时经常犯一种极其顽固的错误——**格式幻觉**。
 
 假设原始代码（前面有 8 个空格的缩进）：
 
@@ -32,11 +20,9 @@ if user is None:
 
 如果使用精确匹配，`str.replace` 会直接失败。在没有容错机制的 Harness 中，Agent 会收到 `Error: old_text not found`，然后在下一个 Turn 拼命重试，依然不带缩进，最终陷入死循环。
 
-## 解决方案：多级模糊匹配链
+## 解决方案
 
-顶级引擎（如 Claude Code/OpenClaw）的做法是：**把容错做在底层工具里，吸收大模型的误差。**
-
-我们不再要求精确匹配，而是实现一条四级降级管线：
+把容错做在底层工具里，吸收大模型的误差，实现一条四级降级管线：
 
 ```
 L1 精确匹配 → L2 换行符归一化 → L3 Trim 匹配 → L4 逐行去空匹配
@@ -118,7 +104,7 @@ new_lines = new_text.split("\n")
 indented_new_lines = [base_indent + line if line.strip() else line for line in new_lines]
 ```
 
-这样即使模型输出的 `new_text` 不带缩进，替换后的代码也能保持正确的缩进层级。这解决了文档思考题中提到的"替换后格式变丑"的问题。
+这样即使模型输出的 `new_text` 不带缩进，替换后的代码也能保持正确的缩进层级。
 
 ## EditFileTool 接口
 
@@ -132,18 +118,18 @@ indented_new_lines = [base_indent + line if line.strip() else line for line in n
 
 ### 执行流程
 
-1. 校验 `path` 非空字符串，`old_text` 和 `new_text` 为字符串。
-2. 拼接工作区绝对路径，检查路径在工作区内且目标为文件。
-3. 读取原文件内容。
-4. 调用 `_fuzzy_replace(original, old_text, new_text)` 执行四级降级匹配。
-5. 将替换后的内容写回文件。
-6. 返回成功消息。
+1. 校验 `path` 非空字符串，`old_text` 和 `new_text` 为字符串
+2. 拼接工作区绝对路径，检查路径在工作区内且目标为文件
+3. 读取原文件内容
+4. 调用 `_fuzzy_replace(original, old_text, new_text)` 执行四级降级匹配
+5. 将替换后的内容写回文件
+6. 返回成功消息
 
 ### 安全边界
 
-- **工作区约束**：`target.resolve()` 必须在 `work_dir` 子树内。
-- **唯一性校验**：每一级匹配都检查 `count`，`> 1` 时报错。
-- **未找到时报错**：所有四级都失败时抛出 `ValueError`，提示模型先调用 `read_file` 确认内容。
+- **工作区约束**：`target.resolve()` 必须在 `work_dir` 子树内
+- **唯一性校验**：每一级匹配都检查 `count`，`> 1` 时报错
+- **未找到时报错**：所有四级都失败时抛出 `ValueError`，提示模型先调用 `read_file` 确认内容
 
 ## MockProvider 行为扩展
 
@@ -211,7 +197,7 @@ L3 使用 `trimmed_old` 匹配成功后，直接用 `new_text` 替换 `trimmed_o
 
 ### 为什么 L4 不直接用 difflib
 
-Python 标准库的 `difflib.SequenceMatcher` 可以做模糊匹配，但它不保证唯一性校验，且行为不够可控。手写四级降级管线让我们对每一级的匹配逻辑和错误信息有完全的控制权。
+Python 标准库的 `difflib.SequenceMatcher` 可以做模糊匹配，但它不保证唯一性校验，且行为不够可控。手写四级降级管线让每一级的匹配逻辑和错误信息有完全的控制权。
 
 ### 为什么匹配到多处时报错而不是选第一个
 

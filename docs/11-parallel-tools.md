@@ -1,24 +1,21 @@
 # 08 并发提效：并行工具调用
 
-本文对应 `ref_docs` 第 08 章：将 Main Loop 中的工具执行从串行重构为 Fork-Join 并行模式。
+## 问题
 
-## 章节目标
+Claude、GLM 等前沿大模型原生支持在一次 Response 中返回多个 `ToolCall`。如果引擎在单轮中使用 `for` 循环串行执行，会带来两个问题：
 
-当前引擎在单轮中收到多个 `ToolCall` 时，使用 `for` 循环串行执行。本讲将其重构为并行执行：
+- I/O 时间累加（3 个 `read_file` 串行 = 3 倍延迟）
+- 工具调用的独立性丢失（模型明明声明它们可以并行，引擎却强行串行）
 
-- 使用 `concurrent.futures.ThreadPoolExecutor` 并行执行工具调用。
-- 预分配结果列表，通过索引保证结果顺序与请求顺序一致。
-- 在 MockProvider 中新增多工具并行调用场景，便于测试。
+## 解决方案
 
-## 背景：Parallel Tool Calling 的独立性假设
-
-Claude、GLM 等前沿大模型原生支持在一次 Response 中返回多个 `ToolCall`。Harness 引擎的核心假设是：
+Harness 引擎的核心假设是：
 
 > 如果大模型在同一个 Turn 中并行下发了多个工具调用，Harness 引擎必须假设这些调用是互不依赖、互相独立的。引擎应当无脑并行执行它们。
 
 如果有强先后依赖的操作，模型会分两个 Turn 完成。如果模型犯错，YOLO 哲学下错误原样回传，模型会在下一轮自纠正。
 
-## 实现方案：ThreadPoolExecutor
+实现：使用 `concurrent.futures.ThreadPoolExecutor`：
 
 ```python
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -47,42 +44,6 @@ with ThreadPoolExecutor(max_workers=len(response.tool_calls)) as executor:
 ### 为什么预分配列表
 
 通过 `idx` 写入各自专属的位置，无需加锁，同时保留了模型原始意图的工具调用顺序。
-
-## 同场景 Java 方案对比
-
-同一个 Fork-Join 模式，在 Java 中的等价实现：
-
-```java
-import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-
-// 预分配固定长度的结果列表
-List<Message> results = Arrays.asList(new Message[toolCalls.size()]);
-
-ExecutorService executor = Executors.newFixedThreadPool(toolCalls.size());
-try {
-    for (int i = 0; i < toolCalls.size(); i++) {
-        final int idx = i;
-        final ToolCall call = toolCalls.get(i);
-        executor.submit(() -> {
-            ToolResult result = registry.execute(call);
-            // 通过索引写入，避免共享状态加锁
-            results.set(idx, new Message(Role.TOOL, result.getOutput(), result.getToolCallId()));
-        });
-    }
-    // 等待所有线程执行完毕 (等价于 Python 的 as_completed 收集)
-    executor.shutdown();
-    executor.awaitTermination(Long.MAX_VALUE, TimeUnit.SECONDS);
-}
-```
-
-Java 的优势在于：
-- **`ExecutorService` + `awaitTermination`** 是 Java 并发库中最经典的 Fork-Join 等待模式，语义清晰。
-- **`final int idx`** 是 Java 匿名内部类 / lambda 的闭包约束，强制开发者传参，恰好规避了闭包变量捕获陷阱。
-- **JVM 无 GIL**：Java 线程是真正的操作系统级线程，不受 GIL 限制，I/O 并行度更高。但这也意味着 `results.set(idx, ...)` 不是单条原子指令——不过由于每个线程写入不同的 `idx`，仍无数据竞争。
-- 如果后续引入**并发数量控制**，Java 的 `Semaphore` 或 `ThreadPoolExecutor` 内置的 `maximumPoolSize` 可以直接限制，实现比 Python 更简洁。
 
 ## 并发安全分析
 
@@ -128,7 +89,7 @@ for call in response.tool_calls:
 
 ## MockProvider 扩展
 
-新增多工具并行调用场景：当用户输入包含 `列出所有`、`所有文件`、`多个文件` 等关键字时，MockProvider 返回 3 个并行的 `read_file` 调用（分别读取 `a.txt`、`b.txt`、`c.txt`），模拟文档中的并发读取测试场景。
+新增多工具并行调用场景：当用户输入包含 `列出所有`、`所有文件`、`多个文件` 等关键字时，MockProvider 返回 3 个并行的 `read_file` 调用（分别读取 `a.txt`、`b.txt`、`c.txt`），模拟并发读取测试场景。
 
 同时扩展了多工具结果的聚合逻辑：当收到多个 TOOL 消息时，用 `---` 分隔合并到最终回答中，确保所有并行结果都出现在上下文里。
 

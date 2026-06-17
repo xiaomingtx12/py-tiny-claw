@@ -1,23 +1,23 @@
 # 09 Reporter 解耦与事件驱动交互
 
-本文对应 `ref_docs` 第 09 章：通过 Reporter 接口实现引擎 I/O 解耦，并接入飞书机器人事件流。
+## 问题
 
-## 章节目标
+引擎在运行时使用 `print()` 直接输出日志——如果部署到飞书/钉钉后台，用户看不到这些输出。即使强行把 `print` 重定向到飞书 SDK，也会带来两个更深的问题：
 
-当前引擎在运行时使用 `print()` 直接输出日志——如果部署到飞书/钉钉后台，用户看不到这些输出。本讲将引擎的 I/O 彻底解耦：
+- 引擎与终端输出格式耦合
+- 同一段代码无法在终端、飞书、钉钉、Slack 等多渠道复用
 
-- 定义 `Reporter` 接口，抽象引擎生命周期事件（思考、工具调用、工具结果、最终回答）。
-- 改造 `AgentEngine.run()`，用 Reporter 回调替代所有 `print()`。
-- 实现 `TerminalReporter`，保持 CLI 模式可用。
-- 框架层面保留飞书/钉钉 Reporter 的扩展点。
+## 解决方案
 
-## 背景：为什么引擎必须与 I/O 解耦
+引擎只负责调度和推理，在生命周期节点向外部"广播"事件。谁来接收事件（终端/飞书/WebSocket/钉钉），完全由外部注入的 Reporter 决定。这就像 Linux 内核不关心输出到显示器还是串口——不同的 Console Driver 处理不同设备。
 
-如果引擎在飞书/钉钉机器人后台运行，`print()` 输出的是服务器日志，用户根本看不到。正确的架构是：
-
-> 引擎只负责调度和推理，在生命周期节点向外部"广播"事件。谁来接收事件（终端/飞书/WebSocket/钉钉），完全由外部注入的 Reporter 决定。
-
-这就像 Linux 内核不关心输出到显示器还是串口——不同的 Console Driver 处理不同设备。
+```text
+AgentEngine
+  ├─ on_thinking()         ← Thinking 阶段开始
+  ├─ on_tool_call(...)     ← 模型决定调用工具
+  ├─ on_tool_result(...)   ← 工具执行结果
+  └─ on_message(...)       ← 阶段总结或最终回复
+```
 
 ## Python 模块映射
 
@@ -89,8 +89,7 @@ class TerminalReporter(Reporter):
 
 ## 引擎改造点
 
-`AgentEngine.run()` 的所有 `print()` 替换为 Reporter 回调，同时保留 `print()` 作为 fallback
-（当 reporter 为 None 时退化为终端输出，保证向后兼容）：
+`AgentEngine.run()` 的所有 `print()` 替换为 Reporter 回调，同时保留 `print()` 作为 fallback（当 reporter 为 None 时退化为终端输出，保证向后兼容）：
 
 ```python
 def run(self, user_prompt: str, reporter: Reporter | None = None) -> list[Message]:
@@ -108,9 +107,9 @@ def run(self, user_prompt: str, reporter: Reporter | None = None) -> list[Messag
 
 ### 改造原则
 
-- **日志 vs 事件**：`print()` 保留给调试日志（如 "[引擎] 第 N 轮开始"），Reporter 负责面向用户的状态推送。
-- **截断保护**：`on_tool_result` 中输出超过 200 字符时截断，避免飞书消息过长被拒（传给模型的底层数据仍保持完整）。
-- **向后兼容**：`reporter` 参数默认 `None`，自动 fallback 到 `TerminalReporter`，现有代码无需修改。
+- **日志 vs 事件**：`print()` 保留给调试日志（如 "[引擎] 第 N 轮开始"），Reporter 负责面向用户的状态推送
+- **截断保护**：`on_tool_result` 中输出超过 200 字符时截断，避免飞书消息过长被拒（传给模型的底层数据仍保持完整）
+- **向后兼容**：`reporter` 参数默认 `None`，自动 fallback 到 `TerminalReporter`，现有代码无需修改
 
 ## 飞书集成方案
 
@@ -168,53 +167,21 @@ python main.py --mode feishu --provider openai-compatible --port 48080
 用户发消息 → 飞书服务器 ──WebSocket──→ lark_oapi.ws.Client → engine.run(...)
 ```
 
-你的服务主动连接飞书，不需要公网地址。启动命令：
+服务主动连接飞书，不需要公网地址。启动命令：
 
 ```bash
 python main.py --mode feishu-ws --provider openai-compatible
 ```
 
-内部使用 `lark_oapi.ws.Client`（飞书 SDK 内置），传入与 Webhook 模式完全相同的 `EventDispatcherHandler`，事件处理逻辑零改动。SDK 内置了自动重连（`auto_reconnect=True`）和心跳保活。具体接入步骤与 Go 版一致（创建应用 → 配置权限 → 获取凭证 → 填写回调地址），此处不再赘述。
+内部使用 `lark_oapi.ws.Client`（飞书 SDK 内置），传入与 Webhook 模式完全相同的 `EventDispatcherHandler`，事件处理逻辑零改动。SDK 内置了自动重连（`auto_reconnect=True`）和心跳保活。具体接入步骤与 Go 版一致（创建应用 → 配置权限 → 获取凭证 → 填写回调地址）。
 
-## 同场景 Java 方案对比
-
-Java 中的等价设计：
-
-```java
-// Reporter 接口（Java）
-interface Reporter {
-    void onThinking();
-    void onToolCall(String toolName, Map<String, Object> arguments);
-    void onToolResult(String toolName, String output, boolean isError);
-    void onMessage(String content);
-}
-
-// 引擎注入 Reporter
-class AgentEngine {
-    private Reporter reporter;
-
-    public AgentEngine(LLMProvider provider, ToolRegistry registry,
-                       String systemPrompt, Path workDir, Reporter reporter) {
-        // ...
-        this.reporter = reporter;
-    }
-
-    public List<Message> run(String userPrompt) {
-        reporter.onThinking();
-        // ...
-    }
-}
-```
-
-Java 的接口与 Python 的 ABC 在设计上没有本质差异——都是典型的策略模式（Strategy Pattern）。Java 的优势在于编译期类型检查更严格，且内置的 `ServiceLoader` SPI 可以在不修改代码的情况下发现和加载第三方 Reporter 实现。
-
-## 设计影响与后续章节
+## 演进方向
 
 Reporter 接口的引入为后续功能铺平了道路：
 
-- **飞书交互卡片审批**（第 16 讲）：高危命令执行前弹出 Approve 卡片，Reporter 可扩展 `on_approval_request` 回调。
-- **Subagent 任务委派**（第 17 讲）：子任务的事件通过 Reporter 链路透传，父 Agent 能感知子 Agent 的状态。
-- **Token 消耗追踪**（第 18 讲）：Reporter 可扩展 `on_token_usage` 回调，实时汇报成本和耗时。
+- **飞书交互卡片审批**：高危命令执行前弹出 Approve 卡片，Reporter 可扩展 `on_approval_request` 回调
+- **Subagent 任务委派**：子任务的事件通过 Reporter 链路透传，父 Agent 能感知子 Agent 的状态
+- **Token 消耗追踪**：Reporter 可扩展 `on_token_usage` 回调，实时汇报成本和耗时
 
 ## 常见问题与解决方案
 
@@ -238,7 +205,7 @@ Reporter 接口的引入为后续功能铺平了道路：
 
 **原因**：模型在一条消息的处理过程中，阅读了 AGENTS.md 等大文件后上下文窗口被大量文档内容占据，模型的"注意力"从回答问题转向了对文档内容的总结和延伸。
 
-**缓解策略**：当前引擎层面不做干预——这是模型自身的决策行为，符合 YOLO 哲学（模型自行决定需要读什么、读到什么程度）。如果后续需要控制，可在 System Prompt 中加入更明确的指令约束（如"只回答用户问题，不要自行延伸阅读无关文档"）。更深度的解决方案见第 12 讲（Context Compaction）。
+**缓解策略**：当前引擎层面不做干预——这是模型自身的决策行为，符合 YOLO 哲学（模型自行决定需要读什么、读到什么程度）。如果后续需要控制，可在 System Prompt 中加入更明确的指令约束（如"只回答用户问题，不要自行延伸阅读无关文档"）。更深度的解决方案见 Context Compaction 章节。
 
 ## 验证方式
 
