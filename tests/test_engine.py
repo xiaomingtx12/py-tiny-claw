@@ -1,4 +1,5 @@
 from pathlib import Path
+import sys
 from typing import Any
 
 from tiny_claw.context import PromptComposer
@@ -134,6 +135,45 @@ def test_bash_tool_truncates_long_output(tmp_path: Path) -> None:
     tool = BashTool(tmp_path, max_chars=10)
     output = tool.execute({"command": "echo 12345678901234567890"})
     assert len(output) < 500
+
+
+def test_bash_tool_supports_unix_ls_on_windows(tmp_path: Path) -> None:
+    """Windows 上有 Git Bash 时，`ls` 应能正常工作；没有时给出明确提示。"""
+    from tiny_claw.tools.bash import _detect_unix_shell
+
+    tool = BashTool(tmp_path)
+    output = tool.execute({"command": "ls -la"})
+    if sys.platform == "win32" and _detect_unix_shell() is None:
+        # 没找到 Unix shell：应该给出 Windows 提示
+        assert "Windows" in output or "dir" in output
+    else:
+        # 有 Unix shell / 非 Windows：`ls` 应当成功，输出包含工作区
+        assert "执行报错" not in output
+
+
+def test_bash_tool_definition_includes_platform_hint(tmp_path: Path) -> None:
+    """definition.description 应始终包含当前平台的提示，让模型能主动适配命令。"""
+    tool = BashTool(tmp_path)
+    desc = tool.definition().description
+    assert "工作区" in desc  # 基础描述
+    if sys.platform == "win32":
+        assert "Windows" in desc
+    else:
+        assert "Unix" in desc or sys.platform in desc
+
+
+def test_bash_tool_windows_not_recognized_hint(tmp_path: Path) -> None:
+    """在 Windows + cmd.exe 上，命令找不到时错误信息应包含 Windows 提示。"""
+    from tiny_claw.tools.bash import _detect_unix_shell
+
+    if sys.platform != "win32" or _detect_unix_shell() is not None:
+        # 仅在没有 Unix shell 的 Windows 上才有这个 hint
+        return
+
+    tool = BashTool(tmp_path)
+    output = tool.execute({"command": "this-command-does-not-exist-xyz"})
+    assert "执行报错" in output
+    assert "Windows" in output or "dir" in output
 
 
 def test_mock_engine_writes_file(tmp_path: Path) -> None:

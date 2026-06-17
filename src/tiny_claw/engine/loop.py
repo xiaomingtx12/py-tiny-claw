@@ -20,6 +20,7 @@ class AgentEngine:
         registry: ToolRegistry,
         enable_thinking: bool = True,
         compactor: Compactor | None = None,
+        plan_mode: bool = False,
     ) -> None:
         """注意：Engine 不再持有 work_dir 和 composer，这些现在跟随 Session。
 
@@ -27,12 +28,17 @@ class AgentEngine:
 
         `compactor` 为可选参数；传入后会在每轮调用 Provider 之前对 context_history
         做阶梯降级压缩（参考 docs/16-context-compaction.md），防止超长上下文撑爆 API。
+
+        `plan_mode` 为可选参数；传入 True 后会在 System Prompt 中注入"长程任务与
+        状态外部化强制规范"段（参考 docs/17-plan-mode.md），引导模型使用 PLAN.md /
+        TODO.md 维护长程记忆与断点续传。
         """
         self.provider = provider
         self.registry = registry
         self.enable_thinking = enable_thinking
         self.thinking_stage = ThinkingStage(provider)
         self.compactor = compactor
+        self.plan_mode = plan_mode
 
     def _protect(self, context_history: list[Message]) -> list[Message]:
         """在送进 Provider 之前对 context_history 做压缩（如果配置了 compactor）。"""
@@ -60,7 +66,8 @@ class AgentEngine:
         print(f"[引擎] 唤醒会话 [{session.session_id}]，工作区: {session.work_dir}")
 
         # 每轮动态组装 System Prompt：工作区规范可能随时变化
-        composer = PromptComposer(session.work_dir)
+        # plan_mode 状态由 Engine 在构造时确定；turn 级别不切换
+        composer = PromptComposer(session.work_dir, plan_mode=self.plan_mode)
         system_msg = composer.build()
 
         turn = 0

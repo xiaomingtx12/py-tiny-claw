@@ -21,6 +21,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dir", default=".", help="Agent 工作区目录")
     parser.add_argument("--no-thinking", action="store_true", help="关闭每轮行动前的慢思考阶段")
     parser.add_argument(
+        "--plan-mode",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="开启 Plan Mode：注入 PLAN.md / TODO.md 状态外部化规范（默认：关闭）",
+    )
+    parser.add_argument(
         "--provider",
         choices=["mock", "anthropic", "openai-compatible", "qwen"],
         default="mock",
@@ -95,6 +101,7 @@ def _main_cli(args: argparse.Namespace) -> int:
         provider=create_provider(args.provider, args.model),
         registry=registry,
         enable_thinking=not args.no_thinking,
+        plan_mode=args.plan_mode,
     )
     # 使用向后兼容的 run() 接口
     engine.run(args.prompt, work_dir=work_dir)
@@ -125,6 +132,7 @@ def _main_feishu(args: argparse.Namespace) -> int:
         provider=create_provider(args.provider, args.model),
         registry=registry,
         enable_thinking=not args.no_thinking,
+        plan_mode=args.plan_mode,
     )
 
     bot = FeishuBot(engine, work_dir)
@@ -169,6 +177,7 @@ def _main_feishu_ws(args: argparse.Namespace) -> int:
         provider=create_provider(args.provider, args.model),
         registry=registry,
         enable_thinking=not args.no_thinking,
+        plan_mode=args.plan_mode,
     )
 
     bot = FeishuBot(engine, work_dir)

@@ -12,7 +12,11 @@
       "Bash(PYTHONPATH=src python -c ' *)",
       "Bash(PYTHONPATH=src python main.py)",
       "Bash(PYTHONPATH=src python -m pytest tests/test_engine.py tests/test_provider.py -v)",
-      "Bash(PYTHONPATH=src python -m pytest tests/test_engine.py tests/test_provider.py --tb=short)"
+      "Bash(PYTHONPATH=src python -m pytest tests/test_engine.py tests/test_provider.py --tb=short)",
+      "Bash(PYTHONPATH=src python -m pytest tests/test_plan_mode.py -v)",
+      "Bash(where bash *)",
+      "Bash(where git *)",
+      "Bash(PYTHONPATH=src python -m pytest tests/test_engine.py -v -k \"bash\")"
     ]
   }
 }

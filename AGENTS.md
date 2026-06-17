@@ -301,5 +301,6 @@ PYTHONPATH=src python -m pytest
 - 09/10：飞书集成、Reporter、PromptComposer 与 Skill 渐进式加载
 - 11：Session 物理隔离与 Working Memory 截断
 - 12：Context Compaction（阶梯降级：远期 Masking + 短期 Head-Tail Truncation）
+- 13：Plan Mode（状态外部化：PLAN.md / TODO.md 断点续传）
 
 后续继续按 `ref_docs` 顺序推进。每一章先写 `docs/`，再实现代码；改完后**只跑相关测试文件**。
