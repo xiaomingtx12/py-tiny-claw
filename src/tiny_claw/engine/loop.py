@@ -101,7 +101,20 @@ class AgentEngine:
                 print(f"[引擎] 第 {turn} 轮：Thinking 阶段，暂时移除工具")
                 reporter.on_thinking()
                 protected_for_thinking = self._protect(context_history)
-                thinking = self.thinking_stage.run(protected_for_thinking)
+                try:
+                    thinking = self.thinking_stage.run(protected_for_thinking)
+                except Exception as exc:
+                    # Provider 抛错：把异常当作"系统级工具失败"反馈给模型，
+                    # 让下一轮能继续（而不是整个进程崩溃）
+                    print(f"[引擎] 第 {turn} 轮：Thinking 阶段异常 {type(exc).__name__}: {exc}")
+                    session.append(
+                        Message(
+                            role=Role.SYSTEM,
+                            content=f"[系统告警] Thinking 阶段失败：{type(exc).__name__}: {exc}。"
+                                    f"请重试或调整策略继续。",
+                        )
+                    )
+                    continue
                 if thinking.content:
                     print(f"[思考] {thinking.content}")
                     # 思考结果持久化到 Session，并加入当前轮的上下文
@@ -112,7 +125,20 @@ class AgentEngine:
             print(f"[引擎] 第 {turn} 轮：Action 阶段，恢复工具")
             available_tools = self.registry.get_available_tools()
             protected_for_action = self._protect(context_history)
-            response = self.provider.generate(protected_for_action, available_tools)
+            try:
+                response = self.provider.generate(protected_for_action, available_tools)
+            except Exception as exc:
+                # Action 阶段失败：同上，写一条 system 消息让模型能继续
+                print(f"[引擎] 第 {turn} 轮：Action 阶段异常 {type(exc).__name__}: {exc}")
+                session.append(
+                    Message(
+                        role=Role.SYSTEM,
+                        content=f"[系统告警] Action 阶段失败：{type(exc).__name__}: {exc}。"
+                                f"可能是协议不兼容 / 上游 Provider 错误 / 网络问题。"
+                                f"请调整请求参数（如拆开 tool_calls、减少消息长度）后重试。",
+                    )
+                )
+                continue
 
             # Action 结果持久化到 Session
             session.append(response)
@@ -159,7 +185,7 @@ class AgentEngine:
 
                     reporter.on_tool_result(call.name, final_output, result.is_error)
                     results[idx] = Message(
-                        role=Role.USER,  # 注意：Go 版用的是 RoleUser，这里对齐
+                        role=Role.TOOL,  # Schema 直接用 role=tool 表达 tool result（不经 Provider 翻译）
                         content=final_output,
                         tool_call_id=result.tool_call_id,
                     )

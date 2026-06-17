@@ -19,6 +19,10 @@ class OpenAICompatibleProvider(LLMProvider):
         if not config.api_key:
             if config.provider_name == "千问":
                 raise RuntimeError("请先在 .env 中设置 QWEN_API_KEY")
+            if config.provider_name == "minimax":
+                raise RuntimeError("请先在 .env 中设置 MINIMAX_API_KEY")
+            if config.provider_name == "DeepSeek":
+                raise RuntimeError("请先在 .env 中设置 DEEPSEEK_API_KEY")
             raise RuntimeError("请先设置 OPENAI_COMPATIBLE_API_KEY 或 ZHIPU_API_KEY 环境变量")
 
         self.client = OpenAI(api_key=config.api_key, base_url=config.base_url)
