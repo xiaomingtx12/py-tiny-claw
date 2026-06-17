@@ -16,4 +16,3 @@ def get_feishu_reporter():
     from .feishu_reporter import FeishuReporter
 
     return FeishuReporter
-

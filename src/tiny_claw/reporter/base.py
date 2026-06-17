@@ -1,3 +1,11 @@
+"""Agent 引擎向外界输出信息的抽象接口。
+
+注入不同实现即可切换 CLI、飞书、钉钉、WebSocket 等交互渠道。
+
+注意：Reporter 抽象只关心"单向事件流"（on_thinking / on_tool_call / ...）。
+审批相关的"双向人类通道"已经迁到 tiny_claw.human_in_the_loop.HumanChannel。
+"""
+
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -5,10 +13,7 @@ from typing import Any
 
 
 class Reporter(ABC):
-    """Agent 引擎向外界输出信息的抽象接口。
-
-    注入不同实现即可切换 CLI、飞书、钉钉、WebSocket 等交互渠道。
-    """
+    """Agent 引擎向外界输出信息的抽象接口。"""
 
     @abstractmethod
     def on_thinking(self) -> None:

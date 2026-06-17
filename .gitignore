@@ -29,3 +29,9 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+# 本地 Claude Code 配置（含用户特定的 Bash 权限白名单）
+.claude/settings.local.json
+
+# 临时测试目录
+tmp/

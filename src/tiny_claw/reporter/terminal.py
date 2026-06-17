@@ -1,3 +1,10 @@
+"""CLI Reporter：将引擎事件打印到 stdout。
+
+审批相关的"双向人类通道"已经迁到
+`tiny_claw.human_in_the_loop.human_channel.StdinHumanChannel`。
+本 Reporter 保持纯"单向事件流"职责。
+"""
+
 from __future__ import annotations
 
 from typing import Any
