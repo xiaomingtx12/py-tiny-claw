@@ -49,9 +49,11 @@ class ToolRegistry:
         try:
             output = tool.execute(call.arguments)
         except Exception as exc:
+            # 把异常类型 + 原始消息都带上，让上游 RecoveryManager 能根据关键字分类
+            # （例如 FileNotFoundError 会带 "No such file or directory"）
             return ToolResult(
                 tool_call_id=call.id,
-                output=f"执行 {call.name} 时出错：{exc}",
+                output=f"执行 {call.name} 时出错：[{type(exc).__name__}] {exc}",
                 is_error=True,
             )
 

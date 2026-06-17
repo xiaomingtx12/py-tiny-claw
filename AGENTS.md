@@ -63,7 +63,8 @@ src/tiny_claw/
 ├── context/                # Prompt / AGENTS.md 加载等上下文工程
 │   ├── composer.py         # System Prompt 组装
 │   ├── skill.py            # Skill 渐进式加载
-│   └── compactor.py        # Context Compaction（阶梯降级防 OOM）
+│   ├── compactor.py        # Context Compaction（阶梯降级防 OOM）
+│   └── recovery.py         # Error Recovery（工具报错注入救援指南）
 └── memory/                 # （预留：文件系统记忆层）
 ```
 
@@ -302,5 +303,6 @@ PYTHONPATH=src python -m pytest
 - 11：Session 物理隔离与 Working Memory 截断
 - 12：Context Compaction（阶梯降级：远期 Masking + 短期 Head-Tail Truncation）
 - 13：Plan Mode（状态外部化：PLAN.md / TODO.md 断点续传）
+- 14：Error Recovery（工具报错时注入"系统救援指南"）
 
 后续继续按 `ref_docs` 顺序推进。每一章先写 `docs/`，再实现代码；改完后**只跑相关测试文件**。

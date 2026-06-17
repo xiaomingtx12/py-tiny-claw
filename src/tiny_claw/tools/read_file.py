@@ -40,9 +40,10 @@ class ReadFileTool(BaseTool):
 
         target = (self.work_dir / raw_path).resolve()
         if target != self.work_dir and self.work_dir not in target.parents:
-            raise PermissionError("路径超出了工作区范围")
+            raise PermissionError(f"Permission denied: 路径 '{raw_path}' 超出了工作区范围")
         if not target.is_file():
-            raise FileNotFoundError(raw_path)
+            # 显式带上 POSIX 标准错误短语，便于上游 RecoveryManager 关键字匹配
+            raise FileNotFoundError(f"No such file or directory: '{raw_path}'")
 
         content = target.read_text(encoding="utf-8")
         if len(content) > self.max_chars:

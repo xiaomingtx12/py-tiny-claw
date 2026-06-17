@@ -3,7 +3,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from tiny_claw.context import Compactor, PromptComposer
+from tiny_claw.context import Compactor, PromptComposer, RecoveryManager
 from tiny_claw.session import Session
 from tiny_claw.provider import LLMProvider
 from tiny_claw.schema import Message, Role
@@ -21,6 +21,7 @@ class AgentEngine:
         enable_thinking: bool = True,
         compactor: Compactor | None = None,
         plan_mode: bool = False,
+        recovery: RecoveryManager | None = None,
     ) -> None:
         """注意：Engine 不再持有 work_dir 和 composer，这些现在跟随 Session。
 
@@ -32,6 +33,10 @@ class AgentEngine:
         `plan_mode` 为可选参数；传入 True 后会在 System Prompt 中注入"长程任务与
         状态外部化强制规范"段（参考 docs/17-plan-mode.md），引导模型使用 PLAN.md /
         TODO.md 维护长程记忆与断点续传。
+
+        `recovery` 为可选参数；传入后会在工具执行报错时给 ToolResult 追加"系统
+        救援指南"（参考 docs/18-error-recovery.md），让大模型不再机械面对原始堆栈。
+        默认自动创建一个 RecoveryManager，开箱即用。
         """
         self.provider = provider
         self.registry = registry
@@ -39,6 +44,7 @@ class AgentEngine:
         self.thinking_stage = ThinkingStage(provider)
         self.compactor = compactor
         self.plan_mode = plan_mode
+        self.recovery = recovery if recovery is not None else RecoveryManager()
 
     def _protect(self, context_history: list[Message]) -> list[Message]:
         """在送进 Provider 之前对 context_history 做压缩（如果配置了 compactor）。"""
@@ -128,10 +134,20 @@ class AgentEngine:
                     call = response.tool_calls[idx]
                     reporter.on_tool_call(call.name, call.arguments)
                     result = future.result()
-                    reporter.on_tool_result(call.name, result.output, result.is_error)
+
+                    # 【Error Recovery 拦截点】
+                    # 工具执行失败时，把原始错误经 RecoveryManager 增强为"系统救援指南"，
+                    # 让大模型在看到堆栈的同时也看到明确的下一步行动建议。
+                    final_output = result.output
+                    if result.is_error:
+                        final_output = self.recovery.analyze_and_inject(
+                            call.name, result.output
+                        )
+
+                    reporter.on_tool_result(call.name, final_output, result.is_error)
                     results[idx] = Message(
                         role=Role.USER,  # 注意：Go 版用的是 RoleUser，这里对齐
-                        content=result.output,
+                        content=final_output,
                         tool_call_id=result.tool_call_id,
                     )
 
