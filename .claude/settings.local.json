@@ -4,7 +4,9 @@
       "Bash(PYTHONPATH=src python -m pytest)",
       "Bash(python -m pytest)",
       "Bash(python -m pytest tests/ -v)",
-      "Bash(python main.py --provider mock --no-thinking --prompt \"所有文件\" --dir .)"
+      "Bash(python main.py --provider mock --no-thinking --prompt \"所有文件\" --dir .)",
+      "Bash(dir ref_docs)",
+      "Bash(uv run *)"
     ]
   }
 }

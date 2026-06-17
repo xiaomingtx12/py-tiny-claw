@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from tiny_claw.context import PromptComposer
+from tiny_claw.session import Session
 from tiny_claw.provider import LLMProvider
 from tiny_claw.schema import Message, Role
 from tiny_claw.thinking import ThinkingStage
@@ -17,53 +18,83 @@ class AgentEngine:
         self,
         provider: LLMProvider,
         registry: ToolRegistry,
-        composer: PromptComposer,
-        work_dir: Path,
         enable_thinking: bool = True,
     ) -> None:
+        """注意：Engine 不再持有 work_dir 和 composer，这些现在跟随 Session。
+
+        Engine 现在是纯执行器，无状态。同一个 Engine 可以并发处理多个 Session。
+        """
         self.provider = provider
         self.registry = registry
-        self.composer = composer
-        self.work_dir = work_dir.resolve()
         self.enable_thinking = enable_thinking
         self.thinking_stage = ThinkingStage(provider)
 
-    def run(self, user_prompt: str, reporter: Reporter | None = None) -> list[Message]:
+    def run_once(
+        self,
+        session: Session,
+        reporter: Reporter | None = None,
+        working_memory_limit: int = 6,
+    ) -> None:
+        """执行一轮对话：从当前 Session 恢复记忆，进行 ReAct 循环，直到任务完成。
+
+        注意：用户输入应该在调用 run_once 之前，通过 session.append() 先添加到历史中。
+        这样设计可以支持：
+        - 连续多轮对话：append 用户输入 → run_once → 重复
+        - 断点恢复：从历史中继续执行
+        - 并发场景：多个线程操作不同的 session
+        """
         if reporter is None:
             reporter = TerminalReporter()
 
-        print(f"[引擎] 工作区: {self.work_dir}")
-        system_msg = self.composer.build()
-        messages = [
-            system_msg,
-            Message(role=Role.USER, content=user_prompt),
-        ]
+        print(f"[引擎] 唤醒会话 [{session.session_id}]，工作区: {session.work_dir}")
+
+        # 每轮动态组装 System Prompt：工作区规范可能随时变化
+        composer = PromptComposer(session.work_dir)
+        system_msg = composer.build()
 
         turn = 0
         while True:
             turn += 1
             print(f"[引擎] 第 {turn} 轮：开始推理")
+
+            # 【关键】每次都从 Session 重新获取 Working Memory
+            # 这样上一轮 append 进来的消息会自动进入下一轮
+            working_memory = session.get_working_memory(working_memory_limit)
+
+            context_history: list[Message] = [system_msg]
+            context_history.extend(working_memory)
+
+            # ============= Phase 1: Thinking =============
             if self.enable_thinking:
                 print(f"[引擎] 第 {turn} 轮：Thinking 阶段，暂时移除工具")
                 reporter.on_thinking()
-                thinking = self.thinking_stage.run(messages)
+                thinking = self.thinking_stage.run(context_history)
                 if thinking.content:
                     print(f"[思考] {thinking.content}")
-                    messages.append(thinking)
+                    # 思考结果持久化到 Session，并加入当前轮的上下文
+                    session.append(thinking)
+                    context_history.append(thinking)
 
+            # ============= Phase 2: Action =============
             print(f"[引擎] 第 {turn} 轮：Action 阶段，恢复工具")
-            response = self.provider.generate(messages, self.registry.get_available_tools())
-            messages.append(response)
+            available_tools = self.registry.get_available_tools()
+            response = self.provider.generate(context_history, available_tools)
+
+            # Action 结果持久化到 Session
+            session.append(response)
+            context_history.append(response)
 
             if response.content:
+                # 只在没有工具调用（最终回答）时推送给用户
                 if not response.tool_calls:
                     print(f"[回答] {response.content}")
                     reporter.on_message(response.content)
 
             if not response.tool_calls:
                 print(f"[引擎] 第 {turn} 轮：任务完成")
-                return messages
+                return
 
+            # ============= 并发执行工具 =============
             print(f"[引擎] 第 {turn} 轮：并发执行 {len(response.tool_calls)} 个工具调用")
             results: list[Message] = [None] * len(response.tool_calls)  # type: ignore[list-item]
 
@@ -79,10 +110,29 @@ class AgentEngine:
                     result = future.result()
                     reporter.on_tool_result(call.name, result.output, result.is_error)
                     results[idx] = Message(
-                        role=Role.TOOL,
+                        role=Role.USER,  # 注意：Go 版用的是 RoleUser，这里对齐
                         content=result.output,
                         tool_call_id=result.tool_call_id,
                     )
 
+            # 工具执行结果全部持久化到 Session，下一轮循环时会被取出来
             for obs in results:
-                messages.append(obs)
+                session.append(obs)
+
+    def run(
+        self,
+        user_prompt: str,
+        reporter: Reporter | None = None,
+        work_dir: Path | None = None,
+    ) -> None:
+        """向后兼容的一次性接口：创建临时 Session 并运行。
+
+        对于简单的 CLI 场景，可以继续用这个接口，不需要手动管理 Session。
+        """
+        if work_dir is None:
+            work_dir = Path.cwd()
+
+        # 创建一次性匿名 Session
+        session = Session(session_id="__anonymous__", work_dir=work_dir)
+        session.append(Message(role=Role.USER, content=user_prompt))
+        self.run_once(session, reporter=reporter)

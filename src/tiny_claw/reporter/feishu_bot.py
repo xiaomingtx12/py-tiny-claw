@@ -7,6 +7,7 @@ import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from pathlib import Path
 from queue import Queue
 from threading import Lock
 from typing import Any
@@ -18,21 +19,31 @@ from lark_oapi.ws import Client as WsClient
 
 from tiny_claw.engine import AgentEngine
 from tiny_claw.reporter.feishu_reporter import FeishuReporter
+from tiny_claw.schema import Message, Role
+from tiny_claw.session import Session
 
 logger = logging.getLogger(__name__)
 
 
 class _SessionQueue:
-    """_SessionQueue 中的 _run_loop 在一个线程内串行处理：第一条消息 engine.run()
-结束后清空队列并退出线程，下一条消息触发的新 enqueue() → submit() 会启动新线程继续处理。这样
-每条消息处理后线程自动退出，不会堆积空闲线程。2 分钟超时作为兜底，防止线程在无消息时永远阻塞。"""
+    """每个 chat_id 对应一个队列，保证消息串行处理 + 维护对话记忆。
 
-    def __init__(self) -> None:
+    设计说明：
+    - FeishuBot 全局持有一个工作区（work_dir），所有 chat 共享同一个工作区
+    - 每个 chat 拥有独立的 Session，维护自己的历史对话
+    - 每个 chat 的消息串行处理，防止并发读写 Session
+    - 2 分钟超时：空闲线程自动退出，不占资源
+    """
+
+    def __init__(self, session_id: str, work_dir: Path) -> None:
+        self.session_id = session_id
+        self.work_dir = work_dir
+        self.session = Session(session_id=session_id, work_dir=work_dir)
         self._queue: Queue[tuple[FeishuReporter, str]] = Queue()
         self._running = False
         self._lock = Lock()
 
-    def enqueue(self, engine: AgentEngine, reporter: FeishuReporter, text: str, chat_id: str) -> None:
+    def enqueue(self, engine: AgentEngine, reporter: FeishuReporter, text: str) -> None:
         self._queue.put((reporter, text))
         with self._lock:
             if not self._running:
@@ -40,9 +51,9 @@ class _SessionQueue:
             else:
                 return  # 已有任务在跑，enqueue 后由当前任务结束时自动取下一项
 
-        self._run_loop(engine, chat_id)
+        self._run_loop(engine)
 
-    def _run_loop(self, engine: AgentEngine, chat_id: str) -> None:
+    def _run_loop(self, engine: AgentEngine) -> None:
         while True:
             try:
                 reporter, text = self._queue.get(timeout=120)
@@ -51,12 +62,17 @@ class _SessionQueue:
                 with self._lock:
                     self._running = False
                 return
+
             try:
-                engine.run(text, reporter=reporter)
+                # 将用户输入追加到 Session 记忆中
+                self.session.append(Message(role=Role.USER, content=text))
+                # 运行一轮 ReAct
+                engine.run_once(self.session, reporter=reporter)
             except Exception:
                 logger.exception("引擎运行异常")
                 reporter._send_msg("❌ Agent 运行异常，请稍后重试。")
-            logger.info("会话 %s 任务完成", chat_id)
+
+            logger.info("会话 %s 任务完成，记忆长度: %d", self.session_id, len(self.session._history))
 
             if self._queue.empty():
                 with self._lock:
@@ -66,12 +82,17 @@ class _SessionQueue:
 
 
 class FeishuBot:
-    def __init__(self, engine: AgentEngine) -> None:
+    def __init__(self, engine: AgentEngine, work_dir: Path) -> None:
         self._engine = engine
+        self._work_dir = work_dir  # 全局工作区，所有 chat 共享
         self._seen_ids: set[str] = set()
         self._executor = ThreadPoolExecutor(max_workers=4)
-        self._sessions: dict[str, _SessionQueue] = defaultdict(_SessionQueue)
-        self._sessions_lock = Lock()
+        self._chat_queues: dict[str, _SessionQueue] = defaultdict(self._create_session_queue)
+        self._chat_queues_lock = Lock()
+
+    def _create_session_queue(self) -> _SessionQueue:
+        # defaultdict 会把 key 传给工厂，这里不需要，手动创建
+        raise RuntimeError("should not reach here")
 
     # ── Webhook 模式 ────────────────────────────────────────────
 
@@ -157,10 +178,16 @@ class FeishuBot:
         client = _build_lark_client()
         reporter = FeishuReporter(client, chat_id)
 
-        # 每个会话独立排队，保证消息串行处理
-        with self._sessions_lock:
-            session = self._sessions[chat_id]
-        self._executor.submit(session.enqueue, self._engine, reporter, text, chat_id)
+        # 每个 chat 独立的 Session 队列，保证串行、记忆隔离
+        with self._chat_queues_lock:
+            if chat_id not in self._chat_queues:
+                self._chat_queues[chat_id] = _SessionQueue(
+                    session_id=f"feishu_{chat_id}",
+                    work_dir=self._work_dir,
+                )
+            queue = self._chat_queues[chat_id]
+
+        self._executor.submit(queue.enqueue, self._engine, reporter, text)
 
 
 def _build_lark_client() -> lark.Client:

@@ -87,16 +87,17 @@ def _main_cli(args: argparse.Namespace) -> int:
     registry.register(BashTool(work_dir))
     registry.register(EditFileTool(work_dir))
 
+    # ReadSkillTool 需要 SkillLoader，这里只为注册工具创建临时 Composer
     composer = PromptComposer(work_dir)
     registry.register(ReadSkillTool(composer.skill_loader))
+
     engine = AgentEngine(
         provider=create_provider(args.provider, args.model),
         registry=registry,
-        composer=composer,
-        work_dir=work_dir,
         enable_thinking=not args.no_thinking,
     )
-    engine.run(args.prompt)
+    # 使用向后兼容的 run() 接口
+    engine.run(args.prompt, work_dir=work_dir)
 
     return 0
 
@@ -123,12 +124,10 @@ def _main_feishu(args: argparse.Namespace) -> int:
     engine = AgentEngine(
         provider=create_provider(args.provider, args.model),
         registry=registry,
-        composer=composer,
-        work_dir=work_dir,
         enable_thinking=not args.no_thinking,
     )
 
-    bot = FeishuBot(engine)
+    bot = FeishuBot(engine, work_dir)
     import uvicorn
 
     verify_token = os.getenv("FEISHU_VERIFY_TOKEN", "")
@@ -169,12 +168,10 @@ def _main_feishu_ws(args: argparse.Namespace) -> int:
     engine = AgentEngine(
         provider=create_provider(args.provider, args.model),
         registry=registry,
-        composer=composer,
-        work_dir=work_dir,
         enable_thinking=not args.no_thinking,
     )
 
-    bot = FeishuBot(engine)
+    bot = FeishuBot(engine, work_dir)
     verify_token = os.getenv("FEISHU_VERIFY_TOKEN", "")
     encrypt_key = os.getenv("FEISHU_ENCRYPT_KEY", "") or None
     ws_client = bot.create_ws_client(verify_token, encrypt_key)
