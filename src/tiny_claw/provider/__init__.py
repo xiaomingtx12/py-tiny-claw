@@ -1,5 +1,12 @@
 from .base import LLMProvider
-from .config import ProviderConfig, anthropic_config, openai_compatible_config, qwen_config
+from .config import (
+    ProviderConfig,
+    anthropic_config,
+    deepseek_config,
+    minimax_config,
+    openai_compatible_config,
+    qwen_config,
+)
 from .mock import MockProvider
 
 __all__ = [
@@ -9,6 +16,8 @@ __all__ = [
     "OpenAICompatibleProvider",
     "ProviderConfig",
     "anthropic_config",
+    "deepseek_config",
+    "minimax_config",
     "openai_compatible_config",
     "qwen_config",
 ]

@@ -39,3 +39,26 @@ def qwen_config(model: str | None = None) -> ProviderConfig:
         base_url=os.getenv("QWEN_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
         provider_name="千问",
     )
+
+
+def minimax_config(model: str | None = None) -> ProviderConfig:
+    """minimax 大模型：OpenAI 兼容协议（/chat/completions）。
+
+    复用 OpenAI SDK，零新增依赖。
+    """
+    return ProviderConfig(
+        model=model or os.getenv("MINIMAX_MODEL", "MiniMax-M2.7"),
+        api_key=os.getenv("MINIMAX_API_KEY"),
+        base_url=os.getenv("MINIMAX_BASE_URL", "https://api.minimaxi.com"),
+        provider_name="minimax",
+    )
+
+
+def deepseek_config(model: str | None = None) -> ProviderConfig:
+    """DeepSeek：OpenAI 兼容协议（/chat/completions）。复用 OpenAI SDK。"""
+    return ProviderConfig(
+        model=model or os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
+        api_key=os.getenv("DEEPSEEK_API_KEY"),
+        base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
+        provider_name="DeepSeek",
+    )
