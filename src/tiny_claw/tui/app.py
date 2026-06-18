@@ -60,6 +60,8 @@ class TUIApp(App):
         Binding("ctrl+c", "quit", "Quit", show=True),
         Binding("ctrl+l", "clear_chat", "Clear", show=True),
         Binding("tab", "toggle_settings", "Settings", show=True),
+        Binding("p", "quick_provider", "Provider"),
+        Binding("m", "quick_model", "Model"),
     ]
 
     def __init__(
@@ -71,6 +73,7 @@ class TUIApp(App):
         self._settings = settings or SettingsStore.load_or_default()
         self._work_dir = work_dir or Path(self._settings.workspace).resolve()
         self._runner: TuiRunner | None = None
+        self._session = None  # 真实 session（用于读取 cost/tokens）
         self._step = 0
         self._busy = False
 
@@ -155,6 +158,7 @@ class TUIApp(App):
 
         reporter = TUIReporter(self)
         self._runner = TuiRunner(engine=engine, session=session, reporter=reporter)
+        self._session = session
 
     # === 业务事件 ===
 
@@ -237,13 +241,19 @@ class TUIApp(App):
         self._refresh_status()
 
     def _refresh_status(self) -> None:
-        """刷新 status bar（不感知真实 cost/tokens，留作下个 commit 接 session）。"""
+        """刷新 status bar：用真实 session 数据。"""
         status = self.query_one(StatusBar)
+        cost = self._session.total_cost_cny if self._session else 0.0
+        tokens = (
+            self._session.total_prompt_tokens + self._session.total_completion_tokens
+            if self._session
+            else 0
+        )
         if self._busy:
             status.update_status(
                 step=self._step,
-                cost_yuan=0.0,
-                total_tokens=0,
+                cost_yuan=cost,
+                total_tokens=tokens,
                 provider=self._settings.provider,
             )
         else:
@@ -258,6 +268,41 @@ class TUIApp(App):
         from .screens.settings import SettingsScreen
 
         self.push_screen(SettingsScreen(current=self._settings), self._on_settings_closed)
+
+    def action_quick_provider(self) -> None:
+        from .screens.quick_switch import QuickSwitchScreen
+
+        self.push_screen(
+            QuickSwitchScreen(title="切换 Provider", current=self._settings.provider),
+            self._on_provider_changed,
+        )
+
+    def action_quick_model(self) -> None:
+        from .screens.quick_switch import QuickSwitchScreen
+
+        self.push_screen(
+            QuickSwitchScreen(title="切换 Model", current=self._settings.model),
+            self._on_model_changed,
+        )
+
+    def _on_provider_changed(self, value: str | None) -> None:
+        if not value:
+            return
+        self._settings.provider = value
+        self._settings.model = ""  # model 重置（不同 provider 的 model 不通用）
+        self._settings.save()
+        self._init_engine()
+        self.query_one(ChatLog).write_assistant(f"[已切换 Provider] {value}")
+        self._refresh_status()
+
+    def _on_model_changed(self, value: str | None) -> None:
+        if value is None:
+            return
+        self._settings.model = value
+        self._settings.save()
+        self._init_engine()
+        self.query_one(ChatLog).write_assistant(f"[已切换 Model] {value or '(default)'}")
+        self._refresh_status()
 
     def _on_settings_closed(self, new_settings: "SettingsStore | None") -> None:
         if new_settings is None:
