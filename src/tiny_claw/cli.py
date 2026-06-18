@@ -146,28 +146,8 @@ def _main_cli(args: argparse.Namespace) -> int:
     _apply_permissions_config(work_dir)
     _setup_human_channel(args)
 
-    registry = ToolRegistry()
-    registry.register(ListDirTool(work_dir))
-    registry.register(ReadFileTool(work_dir))
-    registry.register(WriteFileTool(work_dir))
-    registry.register(BashTool(work_dir))
-    registry.register(EditFileTool(work_dir))
-
-    # ReadSkillTool 需要 SkillLoader，这里只为注册工具创建临时 Composer
-    composer = PromptComposer(work_dir)
-    registry.register(ReadSkillTool(composer.skill_loader))
-
-    registry.set_middleware_chain(_build_middleware_chain(args.approval))
-
-    engine = AgentEngine(
-        provider=create_provider(args.provider, args.model),
-        registry=registry,
-        enable_thinking=not args.no_thinking,
-        plan_mode=args.plan_mode,
-    )
-    # 使用向后兼容的 run() 接口
+    engine, registry, session = _build_engine(args, work_dir, "cli_session")
     engine.run(args.prompt, work_dir=work_dir)
-
     return 0
 
 
@@ -181,24 +161,7 @@ def _main_feishu(args: argparse.Namespace) -> int:
     load_project_env(work_dir)
     _apply_permissions_config(work_dir)
 
-    registry = ToolRegistry()
-    registry.register(ListDirTool(work_dir))
-    registry.register(ReadFileTool(work_dir))
-    registry.register(WriteFileTool(work_dir))
-    registry.register(BashTool(work_dir))
-    registry.register(EditFileTool(work_dir))
-
-    composer = PromptComposer(work_dir)
-    registry.register(ReadSkillTool(composer.skill_loader))
-
-    registry.set_middleware_chain(_build_middleware_chain(args.approval))
-
-    engine = AgentEngine(
-        provider=create_provider(args.provider, args.model),
-        registry=registry,
-        enable_thinking=not args.no_thinking,
-        plan_mode=args.plan_mode,
-    )
+    engine, registry, session = _build_engine(args, work_dir, "feishu_server")
 
     bot = FeishuBot(engine, work_dir)
     import uvicorn
@@ -229,6 +192,45 @@ def _main_feishu_ws(args: argparse.Namespace) -> int:
     load_project_env(work_dir)
     _apply_permissions_config(work_dir)
 
+    engine, registry, session = _build_engine(args, work_dir, "feishu_ws")
+
+    bot = FeishuBot(engine, work_dir)
+    verify_token = os.getenv("FEISHU_VERIFY_TOKEN", "")
+    encrypt_key = os.getenv("FEISHU_ENCRYPT_KEY", "") or None
+    ws_client = bot.create_ws_client(verify_token, encrypt_key)
+    logger = logging.getLogger(__name__)
+    logger.info("py-tiny-claw 飞书 WebSocket 长连接模式启动中...")
+    ws_client.start()
+
+    return 0
+
+
+def _build_engine(
+    args: argparse.Namespace,
+    work_dir: Path,
+    session_id: str,
+) -> tuple[AgentEngine, ToolRegistry, "Session"]:
+    """三种运行模式共享的引擎组装逻辑。返回 (engine, registry, session)。"""
+    from tiny_claw.observability import CostTracker
+    from tiny_claw.session import Session
+    from tiny_claw.tools.subagent import SubagentTool
+
+    session = Session(session_id=session_id, work_dir=work_dir)
+
+    # 只读工具注册表（给 Subagent 用，内部实现细节，不打日志）
+    import logging as _logging
+    _registry_logger = _logging.getLogger("tiny_claw.tools.registry")
+    _prev_level = _registry_logger.level
+    _registry_logger.setLevel(_logging.WARNING)
+    try:
+        read_only_registry = ToolRegistry()
+        read_only_registry.register(ListDirTool(work_dir))
+        read_only_registry.register(ReadFileTool(work_dir))
+        read_only_registry.register(BashTool(work_dir))
+    finally:
+        _registry_logger.setLevel(_prev_level)
+
+    # 主工具注册表
     registry = ToolRegistry()
     registry.register(ListDirTool(work_dir))
     registry.register(ReadFileTool(work_dir))
@@ -238,25 +240,24 @@ def _main_feishu_ws(args: argparse.Namespace) -> int:
 
     composer = PromptComposer(work_dir)
     registry.register(ReadSkillTool(composer.skill_loader))
-
     registry.set_middleware_chain(_build_middleware_chain(args.approval))
 
+    real_provider = create_provider(args.provider, args.model)
+    tracked_provider = CostTracker(
+        real_provider, model_name=args.model or args.provider, session=session,
+    )
+
     engine = AgentEngine(
-        provider=create_provider(args.provider, args.model),
+        provider=tracked_provider,
         registry=registry,
         enable_thinking=not args.no_thinking,
         plan_mode=args.plan_mode,
     )
 
-    bot = FeishuBot(engine, work_dir)
-    verify_token = os.getenv("FEISHU_VERIFY_TOKEN", "")
-    encrypt_key = os.getenv("FEISHU_ENCRYPT_KEY", "") or None
-    ws_client = bot.create_ws_client(verify_token, encrypt_key)
-    logger = __import__("logging").getLogger(__name__)
-    logger.info("🚀 py-tiny-claw 飞书 WebSocket 长连接模式启动中...")
-    ws_client.start()
+    # Subagent 需要 Engine 引用，所以先创建 Engine 再注册
+    registry.register(SubagentTool(engine, read_only_registry))
 
-    return 0
+    return engine, registry, session
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ from .list_dir import ListDirTool
 from .read_file import ReadFileTool
 from .read_skill import ReadSkillTool
 from .registry import BaseTool, ToolRegistry
+from .subagent import SubagentTool
 from .write_file import WriteFileTool
 
 __all__ = [
@@ -13,6 +14,7 @@ __all__ = [
     "ListDirTool",
     "ReadFileTool",
     "ReadSkillTool",
+    "SubagentTool",
     "ToolRegistry",
     "WriteFileTool",
 ]

@@ -105,6 +105,19 @@ class MockProvider(LLMProvider):
                 ],
             )
 
+        if any(word in lowered for word in ("子智能体", "subagent", "委派", "派出")) and "spawn_subagent" in available_names:
+            return Message(
+                role=Role.ASSISTANT,
+                content="我需要派出子智能体去探索，因此调用 spawn_subagent 工具。",
+                tool_calls=[
+                    ToolCall(
+                        id=f"call_{uuid4().hex[:8]}",
+                        name="spawn_subagent",
+                        arguments={"task_prompt": "请在工作区中搜索目标文件并返回内容摘要。"},
+                    )
+                ],
+            )
+
         if "list_dir" in available_names:
             return Message(
                 role=Role.ASSISTANT,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from tiny_claw.context import Compactor, PromptComposer, RecoveryManager
 from tiny_claw.session import Session
@@ -9,6 +10,9 @@ from tiny_claw.provider import LLMProvider
 from tiny_claw.schema import Message, Role
 from tiny_claw.thinking import ThinkingStage
 from tiny_claw.tools import ToolRegistry
+
+if TYPE_CHECKING:
+    from tiny_claw.tools.subagent import ToolRegistrySubset
 
 from tiny_claw.reporter import Reporter, TerminalReporter
 
@@ -74,10 +78,35 @@ class AgentEngine:
         - 断点恢复：从历史中继续执行
         - 并发场景：多个线程操作不同的 session
         """
+        from tiny_claw.observability.trace import (
+            end_span,
+            export_trace_to_file,
+            start_span,
+        )
+
         if reporter is None:
             reporter = TerminalReporter()
 
         print(f"[引擎] 唤醒会话 [{session.session_id}]，工作区: {session.work_dir}")
+
+        # 【埋点 1】Root Span
+        root_span = start_span("Agent.Run")
+        root_span.add_attr("SessionID", session.session_id)
+        root_span.add_attr("WorkDir", str(session.work_dir))
+        try:
+            self._run_once_impl(session, reporter, working_memory_limit)
+        finally:
+            end_span(root_span)
+            export_trace_to_file(root_span, session.work_dir, session.session_id)
+
+    def _run_once_impl(
+        self,
+        session: Session,
+        reporter: Reporter,
+        working_memory_limit: int,
+    ) -> None:
+        """run_once 的内部实现，被 Root Span 包裹。"""
+        from tiny_claw.observability.trace import end_span, start_span
 
         # 每轮动态组装 System Prompt：工作区规范可能随时变化
         # plan_mode 状态由 Engine 在构造时确定；turn 级别不切换
@@ -89,6 +118,9 @@ class AgentEngine:
             turn += 1
             print(f"[引擎] 第 {turn} 轮：开始推理")
 
+            # 【埋点 2】Turn Span
+            turn_span = start_span(f"Turn-{turn}")
+
             # 【关键】每次都从 Session 重新获取 Working Memory
             # 这样上一轮 append 进来的消息会自动进入下一轮
             working_memory = session.get_working_memory(working_memory_limit)
@@ -96,14 +128,18 @@ class AgentEngine:
             context_history: list[Message] = [system_msg]
             context_history.extend(working_memory)
 
+            turn_span.add_attr("context_message_count", len(context_history))
+
             # ============= Phase 1: Thinking =============
             if self.enable_thinking:
                 print(f"[引擎] 第 {turn} 轮：Thinking 阶段，暂时移除工具")
                 reporter.on_thinking()
                 protected_for_thinking = self._protect(context_history)
+                think_span = start_span("LLM.Thinking")
                 try:
                     thinking = self.thinking_stage.run(protected_for_thinking)
                 except Exception as exc:
+                    end_span(think_span)
                     # Provider 抛错：把异常当作"系统级工具失败"反馈给模型，
                     # 让下一轮能继续（而不是整个进程崩溃）
                     print(f"[引擎] 第 {turn} 轮：Thinking 阶段异常 {type(exc).__name__}: {exc}")
@@ -115,6 +151,7 @@ class AgentEngine:
                         )
                     )
                     continue
+                end_span(think_span)
                 if thinking.content:
                     print(f"[思考] {thinking.content}")
                     if thinking.planned_tool_calls:
@@ -146,9 +183,11 @@ class AgentEngine:
                 )
 
             protected_for_action = self._protect(action_context)
+            act_span = start_span("LLM.Action")
             try:
                 response = self.provider.generate(protected_for_action, available_tools)
             except Exception as exc:
+                end_span(act_span)
                 # Action 阶段失败：同上，写一条 system 消息让模型能继续
                 print(f"[引擎] 第 {turn} 轮：Action 阶段异常 {type(exc).__name__}: {exc}")
                 session.append(
@@ -160,6 +199,7 @@ class AgentEngine:
                     )
                 )
                 continue
+            end_span(act_span)
 
             # Action 结果持久化到 Session（下一轮通过 working_memory 自动拉取）
             # 注意：不需要再 append 到本轮 context_history——下轮重新构造时会从 Session 拉
@@ -173,6 +213,7 @@ class AgentEngine:
 
             if not response.tool_calls:
                 print(f"[引擎] 第 {turn} 轮：任务完成")
+                end_span(turn_span)
                 return
 
             # ============= 并发执行工具 =============
@@ -186,7 +227,7 @@ class AgentEngine:
 
             with ThreadPoolExecutor(max_workers=len(response.tool_calls)) as executor:
                 future_to_idx = {
-                    executor.submit(self.registry.execute, call): idx
+                    executor.submit(self.registry.execute, call, turn_span): idx
                     for idx, call in enumerate(response.tool_calls)
                 }
                 for future in future_to_idx:
@@ -234,6 +275,9 @@ class AgentEngine:
                     print(f"[引擎] 第 {turn} 轮：触发死循环干预，注入 SYSTEM REMINDER")
                     session.append(reminder_msg)
 
+            # 结束本轮 Turn Span
+            end_span(turn_span)
+
     def run(
         self,
         user_prompt: str,
@@ -251,6 +295,95 @@ class AgentEngine:
         session = Session(session_id="__anonymous__", work_dir=work_dir)
         session.append(Message(role=Role.USER, content=user_prompt))
         self.run_once(session, reporter=reporter)
+
+
+    def run_sub(
+        self,
+        task_prompt: str,
+        read_only_registry: ToolRegistrySubset,
+    ) -> str:
+        """专为 Subagent 拉起的一次性受限循环。
+
+        它不依赖外部 Session，打完就跑。
+        子 Agent 只能使用传入的只读工具注册表，最多跑 10 个 turn。
+        当子 Agent 不再调用工具（纯文本回复）时，视为探索完成并返回总结。
+        """
+        from tiny_claw.observability.trace import end_span, start_span
+
+        max_sub_turns = 10
+        turn_count = 0
+
+        # 子 Agent 的根 Span
+        sub_span = start_span("Subagent.Run")
+        sub_span.add_attr("task_prompt", task_prompt[:200])
+
+        try:
+            context_history: list[Message] = [
+                Message(
+                    role=Role.SYSTEM,
+                    content=(
+                        "你是一个专门负责深度探索的探路者 (Explorer Subagent)。\n"
+                        "你的任务是根据主架构师的指令，在当前工作区内仔细阅读代码、查阅日志，搜集足够的信息。\n\n"
+                        "【核心纪律】\n"
+                        "1. 你必须、且只能依靠内置工具（如 bash 的 find/grep，或 read_file）去寻找答案。"
+                        "绝对不允许凭空捏造或猜测！\n"
+                        "2. 如果你没有找到确切的答案，你必须继续使用工具深入搜索。\n"
+                        "3. 当且仅当你找到了确切的线索后，停止调用工具，直接输出一段纯文本作为你的终极汇报。"
+                        "主架构师会根据你的汇报来做下一步决策。"
+                    ),
+                ),
+                Message(role=Role.USER, content=task_prompt),
+            ]
+
+            while True:
+                turn_count += 1
+                if turn_count > max_sub_turns:
+                    raise RuntimeError(
+                        f"子智能体探索过于深入，超过 {max_sub_turns} 轮被强制召回，"
+                        "请主 Agent 给它更明确的指令"
+                    )
+
+                available_tools = read_only_registry.get_available_tools()
+                compacted = self._protect(context_history)
+
+                try:
+                    response = self.provider.generate(compacted, available_tools)
+                except Exception as exc:
+                    raise RuntimeError(f"子智能体推理失败: {exc}") from exc
+
+                context_history.append(response)
+
+                # 核心退出条件：子智能体一旦不调用工具了，说明它做好了总结汇报
+                if not response.tool_calls:
+                    sub_span.add_attr("turns_used", turn_count)
+                    return response.content
+
+                # 并发执行只读工具（传递 sub_span 作为父节点保证 trace 树完整）
+                observation_msgs: list[Message] = [None] * len(response.tool_calls)  # type: ignore[list-item]
+
+                with ThreadPoolExecutor(max_workers=len(response.tool_calls)) as executor:
+                    future_to_idx = {
+                        executor.submit(read_only_registry.execute, call, sub_span): idx
+                        for idx, call in enumerate(response.tool_calls)
+                    }
+                    for future in future_to_idx:
+                        idx = future_to_idx[future]
+                        call = response.tool_calls[idx]
+                        result = future.result()
+                        final_output = result.output
+                        if result.is_error:
+                            final_output = self.recovery.analyze_and_inject(
+                                call.name, result.output
+                            )
+                        observation_msgs[idx] = Message(
+                            role=Role.TOOL,
+                            content=final_output,
+                            tool_call_id=result.tool_call_id,
+                        )
+
+                context_history.extend(observation_msgs)
+        finally:
+            end_span(sub_span)
 
 
 def _format_plan_hint(plans: list) -> str:

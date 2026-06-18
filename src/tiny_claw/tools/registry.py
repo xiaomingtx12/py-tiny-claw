@@ -16,6 +16,7 @@ from tiny_claw.schema import ToolCall, ToolDefinition, ToolResult
 
 if TYPE_CHECKING:
     from tiny_claw.human_in_the_loop import MiddlewareChain
+    from tiny_claw.observability.trace import Span
 
 logger = logging.getLogger(__name__)
 
@@ -54,38 +55,61 @@ class ToolRegistry:
     def get_available_tools(self) -> list[ToolDefinition]:
         return [tool.definition() for tool in self._tools.values()]
 
-    def execute(self, call: ToolCall) -> ToolResult:
-        # 1. 路由查找
-        tool = self._tools.get(call.name)
-        if tool is None:
-            return ToolResult(
-                tool_call_id=call.id,
-                output=f"错误：工具 '{call.name}' 尚未注册。",
-                is_error=True,
-            )
+    def execute(self, call: ToolCall, parent_span: "Span | None" = None) -> ToolResult:
+        """执行工具调用。parent_span 用于 ThreadPoolExecutor 场景下显式传递父 Span。"""
+        from tiny_claw.observability.trace import end_span, start_span
 
-        # 2. 走 Middleware 链（如果注入了的话）
-        if self._middleware_chain is not None:
-            from tiny_claw.human_in_the_loop import GlobalApprovalMgr
-            from tiny_claw.schema import DENY
+        # 【埋点】工具执行 Span（parent_span 确保跨线程的父子关系正确）
+        tool_span = start_span("Tool.Execute", parent_span=parent_span)
+        tool_span.add_attr("tool_name", call.name)
+        tool_span.add_attr("arguments", str(call.arguments))
 
-            decision = self._middleware_chain.evaluate(call, GlobalApprovalMgr)
-            if decision.action == DENY:
+        try:
+            # 1. 路由查找
+            tool = self._tools.get(call.name)
+            if tool is None:
+                tool_span.add_attr("error", f"工具 '{call.name}' 尚未注册")
                 return ToolResult(
                     tool_call_id=call.id,
-                    output=f"执行被系统拦截：{decision.reason}",
+                    output=f"错误：工具 '{call.name}' 尚未注册。",
                     is_error=True,
                 )
-            # ALLOW / ASK 已通过人类批准 → 继续
 
-        # 3. 执行底层工具
-        try:
-            output = tool.execute(call.arguments)
-        except Exception as exc:
-            return ToolResult(
-                tool_call_id=call.id,
-                output=f"执行 {call.name} 时出错：[{type(exc).__name__}] {exc}",
-                is_error=True,
-            )
+            # 2. 走 Middleware 链（如果注入了的话）
+            if self._middleware_chain is not None:
+                from tiny_claw.human_in_the_loop import GlobalApprovalMgr
+                from tiny_claw.schema import DENY
 
-        return ToolResult(tool_call_id=call.id, output=output)
+                decision = self._middleware_chain.evaluate(call, GlobalApprovalMgr)
+                if decision.action == DENY:
+                    tool_span.add_attr("intercepted", True)
+                    tool_span.add_attr("reject_reason", decision.reason)
+                    return ToolResult(
+                        tool_call_id=call.id,
+                        output=f"执行被系统拦截：{decision.reason}",
+                        is_error=True,
+                    )
+                # ALLOW / ASK 已通过人类批准 → 继续
+
+            # 3. 执行底层工具
+            try:
+                output = tool.execute(call.arguments)
+            except Exception as exc:
+                tool_span.add_attr("error", str(exc))
+                return ToolResult(
+                    tool_call_id=call.id,
+                    output=f"执行 {call.name} 时出错：[{type(exc).__name__}] {exc}",
+                    is_error=True,
+                )
+
+            result = ToolResult(tool_call_id=call.id, output=output)
+            tool_span.add_attr("output_preview", _truncate(output, 100))
+            return result
+        finally:
+            end_span(tool_span)
+
+
+def _truncate(s: str, max_len: int) -> str:
+    if len(s) > max_len:
+        return s[:max_len] + "..."
+    return s
