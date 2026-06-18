@@ -30,6 +30,19 @@ python main.py --prompt "读取 README.md" --dir .
 PYTHONPATH=src python -m tiny_claw --prompt "列出文件" --dir .
 ```
 
+### TUI 模式（终端交互界面）
+
+```bash
+PYTHONPATH=src python -m tiny_claw --tui
+# 或
+PYTHONPATH=src python -m tiny_claw --tui --dir .
+```
+
+TUI 模式提供连续对话、实时 Trace 树、即时切换 Provider/Model 等能力，
+详见 [docs/30-tui.md](docs/30-tui.md)。首次使用需要 `pip install -e ".[tui]"`。
+
+键位：`Tab` 打开设置 / `p` 切 Provider / `m` 切 Model / `Ctrl+L` 清屏 / `Ctrl+C` 退出。
+
 安装后可以使用命令行入口：
 
 ```bash
