@@ -45,4 +45,7 @@ async def test_status_bar_idle():
         # 验证 StatusBar 收到了 idle 状态（不渲染细节）
         # 直接调用 update_idle 不报错即视为正常
         status.update_idle(provider="mock")
-        status.update_status(step=3, cost_yuan=0.024, total_tokens=12400, provider="mock")
+        status.update_status(
+            step=3, cost_yuan=0.024,
+            prompt_tokens=8000, completion_tokens=4400, provider="mock",
+        )

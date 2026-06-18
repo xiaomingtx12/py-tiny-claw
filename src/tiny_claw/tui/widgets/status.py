@@ -27,27 +27,34 @@ class StatusBar(Static):
         self,
         step: int,
         cost_yuan: float,
-        total_tokens: int,
+        prompt_tokens: int,
+        completion_tokens: int,
         provider: str,
     ) -> None:
         text = Text()
+        text.append("● busy ", style="bold yellow")
+        text.append("│ ")
         text.append(f"step {step} ", style="bold")
         text.append("│ ")
-        text.append(f"cost ¥{cost_yuan:.4f} ", style="green")
+        text.append(f"¥{cost_yuan:.4f} ", style="green")
         text.append("│ ")
-        text.append(f"{total_tokens:,} tok ", style="cyan")
-        text.append(f"│ {provider} ")
-        text.append("│ ⏎ send ")
-        text.append("│ Tab settings ")
-        text.append("│ Ctrl+C quit", style="dim")
+        text.append(f"{prompt_tokens:,}", style="cyan")
+        text.append("/", style="dim")
+        text.append(f"{completion_tokens:,} tok ", style="cyan")
+        text.append(f"│ {provider} ", style="magenta")
+        text.append("│ ⏎ send ", style="dim")
+        text.append("│ Tab settings ", style="dim")
         self.update(text)
 
     def update_idle(self, provider: str) -> None:
         text = Text()
-        text.append("idle ", style="dim")
+        text.append("○ idle ", style="dim green")
         text.append("│ ")
-        text.append(f"{provider} ", style="cyan")
-        text.append("│ ⏎ send ")
-        text.append("│ Tab settings ")
+        text.append(provider, style="magenta")
+        text.append(" │ ⏎ send ", style="dim")
+        text.append("│ Tab settings ", style="dim")
+        text.append("│ p Provider ", style="dim")
+        text.append("│ m Model ", style="dim")
+        text.append("│ Ctrl+L clear ", style="dim")
         text.append("│ Ctrl+C quit", style="dim")
         self.update(text)

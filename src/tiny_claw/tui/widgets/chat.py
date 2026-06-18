@@ -10,8 +10,13 @@
 
 from __future__ import annotations
 
+import json
+
 from rich.text import Text
 from textual.widgets import RichLog
+
+# 长输出的截断阈值（保留按 Enter 查看完整版的可能性，后续可扩展）
+OUTPUT_TRUNCATE_LEN = 300
 
 
 class ChatLog(RichLog):
@@ -35,8 +40,9 @@ class ChatLog(RichLog):
     def write_user(self, content: str) -> None:
         self.write_role("user", content)
 
-    def write_thinking(self) -> None:
-        self.write(Text("[思考中...] ", style="bold yellow"))
+    def write_thinking(self, step: int | None = None) -> None:
+        suffix = f" (turn {step})" if step is not None else ""
+        self.write(Text(f"[思考中...]{suffix} ", style="bold yellow"))
 
     def write_assistant(self, content: str) -> None:
         self.write_role("assistant", content)
@@ -44,7 +50,15 @@ class ChatLog(RichLog):
     def write_tool_call(self, tool_name: str, arguments: dict) -> None:
         text = Text()
         text.append("[tool_call] ", style="bold cyan")
-        text.append(f"{tool_name}({arguments})")
+        text.append(tool_name, style="bold")
+        if arguments:
+            try:
+                args_str = json.dumps(dict(arguments), ensure_ascii=False)
+            except (TypeError, ValueError):
+                args_str = str(arguments)
+            text.append(f"({args_str})", style="cyan")
+        else:
+            text.append("()", style="dim")
         self.write(text)
 
     def write_tool_result(self, tool_name: str, output: str, is_error: bool) -> None:
@@ -53,7 +67,10 @@ class ChatLog(RichLog):
         style = "bold red" if is_error else "bold green"
         text.append(f"{marker} ", style=style)
         text.append(f"{tool_name}: ")
-        display = output if len(output) <= 200 else output[:200] + "... (已截断)"
+        if len(output) > OUTPUT_TRUNCATE_LEN:
+            display = output[:OUTPUT_TRUNCATE_LEN] + f" ... [已截断，共 {len(output)} 字符]"
+        else:
+            display = output
         text.append(display, style="dim" if not is_error else "red")
         self.write(text)
 

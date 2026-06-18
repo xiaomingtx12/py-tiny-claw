@@ -67,10 +67,26 @@ class TraceTree(Tree):
 
 
 def _format_span_label(span: "Span") -> str:
-    """Span → 节点 label 字符串。"""
+    """Span → 节点 label 字符串（带类型图标）。"""
+    icon = _span_icon(span.name)
     if span.end_time:
-        return f"{span.name}  [{span.duration_ms}ms]"
-    return f"{span.name}  [...]"
+        return f"{icon} {span.name}  [{span.duration_ms}ms]"
+    return f"{icon} {span.name}  [...]"
+
+
+def _span_icon(name: str) -> str:
+    """根据 span name 返回对应 emoji 图标，让 trace 树视觉分层更清晰。"""
+    if name.startswith("Agent.Run"):
+        return "🏃"
+    if name.startswith("Turn-"):
+        return "🔄"
+    if "LLM.Thinking" in name:
+        return "💭"
+    if "LLM.Action" in name:
+        return "🎬"
+    if "Subagent" in name:
+        return "🤖"
+    return "📍"
 
 
 def _find_child(node: TreeNode, label: str) -> TreeNode | None:

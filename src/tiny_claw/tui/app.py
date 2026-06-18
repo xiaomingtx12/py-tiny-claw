@@ -34,6 +34,7 @@ from .reporter import (
 from .runner import TuiRunner
 from .settings import SettingsStore
 from .widgets.chat import ChatLog
+from .widgets.info_bar import InfoBar
 from .widgets.input import PromptInput
 from .widgets.status import StatusBar
 from .widgets.trace import TraceTree
@@ -60,7 +61,8 @@ class TUIApp(App):
     BINDINGS = [
         Binding("ctrl+c", "quit", "Quit", show=True),
         Binding("ctrl+l", "clear_chat", "Clear", show=True),
-        # Tab 留给 Textual 默认的"焦点切换"行为，不绑定
+        # Tab 绑回 settings，但仅在输入框未聚焦时（避免吞掉 textarea 的 Tab 缩进）
+        Binding("tab", "toggle_settings", "Settings", priority=True),
         # p / m 设 priority=True：先于 TextArea 的字符输入处理
         # action_quick_provider / action_quick_model 内部还会再检查输入框是否聚焦
         Binding("p", "quick_provider", "Provider", priority=True),
@@ -95,6 +97,7 @@ class TUIApp(App):
 
     def compose(self) -> None:
         yield Header(show_clock=False)
+        yield InfoBar(id="info-bar")
         with Horizontal(id="main-row"):
             yield ChatLog(id="chat-log")
             yield TraceTree()
@@ -105,7 +108,12 @@ class TUIApp(App):
 
     def on_mount(self) -> None:
         chat = self.query_one(ChatLog)
-        chat.write_assistant("tiny-claw TUI 已就绪。输入任务描述后按 Enter 发送。")
+        chat.write_assistant(
+            "tiny-claw TUI 已就绪\n"
+            "  ⏎ Enter 发送   Tab 打开设置   p 切换 Provider   m 切换 Model\n"
+            "  Ctrl+L 清屏   Ctrl+C 退出"
+        )
+        self._refresh_info_bar()
         self._refresh_status()
 
         # Lazy 构建 engine / runner
@@ -113,6 +121,15 @@ class TUIApp(App):
             self._init_engine()
         except Exception as exc:
             chat.write_assistant(f"[初始化失败] {type(exc).__name__}: {exc}")
+
+    def _refresh_info_bar(self) -> None:
+        """刷新顶部信息条：workspace / provider / model。"""
+        bar = self.query_one(InfoBar)
+        bar.update_info(
+            workspace=str(self._work_dir),
+            provider=self._settings.provider,
+            model=self._settings.model or "(default)",
+        )
 
     def on_unmount(self) -> None:
         if self._runner is not None:
@@ -196,7 +213,7 @@ class TUIApp(App):
     # === 跨线程事件处理（主线程） ===
 
     def on_thinking_msg(self, message: ThinkingMsg) -> None:
-        self.query_one(ChatLog).write_thinking()
+        self.query_one(ChatLog).write_thinking(step=self._step + 1)
 
     def on_tool_call_msg(self, message: ToolCallMsg) -> None:
         self.query_one(ChatLog).write_tool_call(message.tool_name, message.arguments)
@@ -250,16 +267,14 @@ class TUIApp(App):
         """刷新 status bar：用真实 session 数据。"""
         status = self.query_one(StatusBar)
         cost = self._session.total_cost_cny if self._session else 0.0
-        tokens = (
-            self._session.total_prompt_tokens + self._session.total_completion_tokens
-            if self._session
-            else 0
-        )
+        prompt_t = self._session.total_prompt_tokens if self._session else 0
+        completion_t = self._session.total_completion_tokens if self._session else 0
         if self._busy:
             status.update_status(
                 step=self._step,
                 cost_yuan=cost,
-                total_tokens=tokens,
+                prompt_tokens=prompt_t,
+                completion_tokens=completion_t,
                 provider=self._settings.provider,
             )
         else:
@@ -271,6 +286,9 @@ class TUIApp(App):
         self.query_one(ChatLog).clear_messages()
 
     def action_toggle_settings(self) -> None:
+        """打开设置面板。输入框聚焦时不触发（避免吞掉 Tab 缩进）。"""
+        if self._is_input_focused():
+            return
         from .screens.settings import SettingsScreen
 
         self.push_screen(SettingsScreen(current=self._settings), self._on_settings_closed)
@@ -311,6 +329,7 @@ class TUIApp(App):
         self._settings.save()
         self._init_engine()
         self.query_one(ChatLog).write_assistant(f"[已切换 Provider] {value}")
+        self._refresh_info_bar()
         self._refresh_status()
 
     def _on_model_changed(self, value: str | None) -> None:
@@ -320,6 +339,7 @@ class TUIApp(App):
         self._settings.save()
         self._init_engine()
         self.query_one(ChatLog).write_assistant(f"[已切换 Model] {value or '(default)'}")
+        self._refresh_info_bar()
         self._refresh_status()
 
     def _on_settings_closed(self, new_settings: "SettingsStore | None") -> None:
@@ -334,6 +354,7 @@ class TUIApp(App):
                 f"model={self._settings.model or '(default)'} "
                 f"workspace={self._settings.workspace}"
             )
+            self._refresh_info_bar()
             self._refresh_status()
         except Exception as exc:
             self.query_one(ChatLog).write_assistant(
@@ -358,10 +379,26 @@ class _ErrorMsg(Message):
 def _format_span_dict(d: dict) -> str:
     name = d.get("name", "?")
     duration = d.get("duration_ms", 0)
-    return f"{name}  [{duration}ms]"
+    icon = _span_icon(name)
+    return f"{icon} {name}  [{duration}ms]"
 
 
 def _add_children_recursive(node, span_dict: dict) -> None:
     for child_dict in span_dict.get("children", []):
         child_node = node.add(_format_span_dict(child_dict))
         _add_children_recursive(child_node, child_dict)
+
+
+def _span_icon(name: str) -> str:
+    """Span name → emoji 图标（与 TraceTree._span_icon 保持一致）。"""
+    if name.startswith("Agent.Run"):
+        return "🏃"
+    if name.startswith("Turn-"):
+        return "🔄"
+    if "LLM.Thinking" in name:
+        return "💭"
+    if "LLM.Action" in name:
+        return "🎬"
+    if "Subagent" in name:
+        return "🤖"
+    return "📍"
