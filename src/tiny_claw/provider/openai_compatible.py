@@ -50,7 +50,18 @@ class OpenAICompatibleProvider(LLMProvider):
 
         response = self.client.chat.completions.create(**kwargs)
         choice = response.choices[0].message
-        return _from_openai_message(choice)
+        msg = _from_openai_message(choice)
+
+        # 提取 Usage 信息
+        if response.usage is not None:
+            from tiny_claw.schema.message import Usage
+
+            msg.usage = Usage(
+                prompt_tokens=response.usage.prompt_tokens or 0,
+                completion_tokens=response.usage.completion_tokens or 0,
+            )
+
+        return msg
 
 
 def _to_openai_messages(messages: Sequence[Message]) -> list[dict[str, Any]]:

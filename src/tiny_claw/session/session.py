@@ -17,8 +17,20 @@ class Session:
     created_at: datetime = field(default_factory=datetime.now)
     updated_at: datetime = field(default_factory=datetime.now)
 
+    # 成本追踪：该 Session 累计消耗的 Token 与花费
+    total_prompt_tokens: int = 0
+    total_completion_tokens: int = 0
+    total_cost_cny: float = 0.0
+
     _history: list[Message] = field(default_factory=list)
     _lock: RLock = field(default_factory=RLock)
+
+    def record_usage(self, prompt: int, completion: int, cost: float) -> None:
+        """由外部 CostTracker 调用，累加账单。"""
+        with self._lock:
+            self.total_prompt_tokens += prompt
+            self.total_completion_tokens += completion
+            self.total_cost_cny += cost
 
     def append(self, *msgs: Message) -> None:
         """线程安全地向 Session 中追加消息。"""

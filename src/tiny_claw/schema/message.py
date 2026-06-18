@@ -27,6 +27,13 @@ class ToolResult:
 
 
 @dataclass(slots=True)
+class Usage:
+    """记录单次大模型 API 调用的 Token 消耗。"""
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+
+@dataclass(slots=True)
 class ToolDefinition:
     name: str
     description: str
@@ -44,3 +51,5 @@ class Message:
     # 而不必直接吃 thinking.content（避免污染）。
     # 默认 None 表示没有规划（普通 Assistant 消息）。
     planned_tool_calls: list[ToolCall] | None = None
+    # usage：单次 LLM API 调用的 Token 消耗。Provider 在解析响应时填充。
+    usage: Usage | None = None

@@ -52,7 +52,18 @@ class AnthropicProvider(LLMProvider):
             kwargs["thinking"] = {"type": "adaptive"}
 
         response = self.client.messages.create(**kwargs)
-        return _from_anthropic_response(response)
+        msg = _from_anthropic_response(response)
+
+        # 提取 Usage 信息
+        if response.usage is not None:
+            from tiny_claw.schema.message import Usage
+
+            msg.usage = Usage(
+                prompt_tokens=getattr(response.usage, "input_tokens", 0) or 0,
+                completion_tokens=getattr(response.usage, "output_tokens", 0) or 0,
+            )
+
+        return msg
 
 
 def _to_anthropic_messages(messages: Sequence[Message]) -> tuple[str, list[dict[str, Any]]]:

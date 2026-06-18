@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from uuid import uuid4
 
-from tiny_claw.schema import Message, Role, ToolCall, ToolDefinition
+from tiny_claw.schema import Message, Role, ToolCall, ToolDefinition, Usage
 
 from .base import LLMProvider, ToolChoice
 
@@ -18,12 +18,33 @@ def _extract_read_path(content: str) -> str:
 
 
 class MockProvider(LLMProvider):
+    """确定性 Mock Provider：根据关键词匹配决定工具调用，用于测试。
+
+    每次返回的 Message 都附带模拟的 Usage 数据（~100 input + ~50 output tokens），
+    以便 CostTracker 能正常计算成本。
+    """
+
+    # 模拟的 Token 消耗：input ~100, output ~50（约等于一次短对话）
+    _FAKE_USAGE = Usage(prompt_tokens=100, completion_tokens=50)
+
     def generate(
         self,
         messages: Sequence[Message],
         available_tools: Sequence[ToolDefinition],
         tool_choice: ToolChoice = "auto",
     ) -> Message:
+        msg = self._generate_impl(messages, available_tools, tool_choice)
+        msg.usage = self._FAKE_USAGE
+        return msg
+
+    def _generate_impl(
+        self,
+        messages: Sequence[Message],
+        available_tools: Sequence[ToolDefinition],
+        tool_choice: ToolChoice = "auto",
+    ) -> Message:
+        if not messages:
+            return Message(role=Role.ASSISTANT, content="MockProvider：无输入消息。")
         last = messages[-1]
         user_message = next((message for message in reversed(messages) if message.role == Role.USER and not message.tool_call_id), last)
         available_names = {tool.name for tool in available_tools}
