@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Callable
 
 from textual.app import ComposeResult
-from textual.containers import Container, Vertical
+from textual.containers import Container, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, Select, Static, Switch
 
@@ -29,10 +29,13 @@ class SettingsScreen(ModalScreen[SettingsStore | None]):
     }
     SettingsScreen > Container {
         width: 70;
-        height: auto;
+        height: 90%;
         border: round $primary;
         padding: 1 2;
         background: $surface;
+    }
+    #settings-form {
+        height: 1fr;
     }
     .field-row {
         height: auto;
@@ -62,7 +65,7 @@ class SettingsScreen(ModalScreen[SettingsStore | None]):
     def compose(self) -> ComposeResult:
         with Container():
             yield Static("[bold]Settings[/bold]", id="settings-title")
-            with Vertical():
+            with VerticalScroll(id="settings-form"):
                 with Container(classes="field-row"):
                     yield Label("Workspace", classes="field-label")
                     yield Input(
