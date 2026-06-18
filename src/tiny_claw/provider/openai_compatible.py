@@ -27,6 +27,7 @@ class OpenAICompatibleProvider(LLMProvider):
 
         self.client = OpenAI(api_key=config.api_key, base_url=config.base_url)
         self.config = config
+        self.model = config.model
 
     def generate(
         self,

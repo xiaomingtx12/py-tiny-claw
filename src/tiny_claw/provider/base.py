@@ -16,6 +16,11 @@ ToolChoice = Literal["auto", "none", "any"] | dict
 
 
 class LLMProvider(ABC):
+    # 真实使用的模型名（PRICING_MODEL 的 key）。
+    # CostTracker 通过这个属性读取计费 key，不再依赖 CLI 传字符串。
+    # 具体 Provider 应在 __init__ 中从 config.model 填充。
+    model: str = ""
+
     @abstractmethod
     def generate(
         self,

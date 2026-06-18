@@ -25,6 +25,7 @@ class AnthropicProvider(LLMProvider):
 
         self.client = anthropic.Anthropic(**kwargs)
         self.config = config
+        self.model = config.model
 
     def generate(
         self,

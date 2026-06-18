@@ -26,6 +26,8 @@ class MockProvider(LLMProvider):
 
     # 模拟的 Token 消耗：input ~100, output ~50（约等于一次短对话）
     _FAKE_USAGE = Usage(prompt_tokens=100, completion_tokens=50)
+    # 显式标注使用 mock 计费档位，便于 CostTracker 在测试环境也能算出非零花费
+    model = "mock"
 
     def generate(
         self,

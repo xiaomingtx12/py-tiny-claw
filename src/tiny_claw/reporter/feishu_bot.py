@@ -87,7 +87,15 @@ class _SessionQueue:
                 # 不论成功/异常都强制 flush 流式 Reporter（占位消息内容写满）
                 reporter.finish()
 
-            logger.info("会话 %s 任务完成，记忆长度: %d", self.session_id, len(self.session._history))
+            _role_counts: dict[str, int] = {}
+            for _msg in self.session._history:
+                _role_counts[_msg.role.value] = _role_counts.get(_msg.role.value, 0) + 1
+            logger.info(
+                "会话 %s 任务完成，会话历史 %d 条 (按角色: %s)",
+                self.session_id,
+                len(self.session._history),
+                _role_counts or "{}",
+            )
 
             if self._queue.empty():
                 with self._lock:

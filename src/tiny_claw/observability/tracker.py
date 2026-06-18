@@ -15,8 +15,10 @@ import time
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+from tiny_claw.provider.base import ToolChoice
+
 if TYPE_CHECKING:
-    from tiny_claw.provider.base import LLMProvider, ToolChoice
+    from tiny_claw.provider.base import LLMProvider
     from tiny_claw.schema import Message, ToolDefinition
     from tiny_claw.session import Session
 
@@ -54,7 +56,10 @@ class CostTracker:
         session: "Session | None" = None,
     ) -> None:
         self._next = next_provider
-        self._model = model_name
+        # 优先使用外部显式传入的 model_name（用于 mock / 自定义场景）；
+        # 否则直接从 wrapped provider 读取 self._next.model。
+        # 这样 CLI 即便没传 --model 也能拿到真实的计费 key（如 deepseek-chat）。
+        self._model = model_name or getattr(next_provider, "model", "")
         self._session = session
 
     def generate(

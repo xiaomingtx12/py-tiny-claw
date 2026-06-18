@@ -240,9 +240,7 @@ def _build_engine(
     registry.set_middleware_chain(_build_middleware_chain(args.approval))
 
     real_provider = create_provider(args.provider, args.model)
-    tracked_provider = CostTracker(
-        real_provider, model_name=args.model or args.provider, session=session,
-    )
+    tracked_provider = CostTracker(real_provider, session=session)
 
     engine = AgentEngine(
         provider=tracked_provider,
