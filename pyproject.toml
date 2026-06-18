@@ -28,6 +28,9 @@ feishu = [
     "uvicorn>=0.34",
     "lark-oapi>=1.4",
 ]
+tui = [
+    "textual>=0.86",
+]
 
 [project.scripts]
 claw = "tiny_claw.cli:main"

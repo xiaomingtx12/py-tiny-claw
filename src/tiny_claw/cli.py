@@ -87,6 +87,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
         help="开启危险命令拦截与人工审批（默认：开启）。关闭后 Middleware 不再挂起等待。",
     )
+    parser.add_argument(
+        "--tui",
+        action="store_true",
+        help="启动 TUI（Terminal UI）模式：连续对话、实时 Trace、即时切换配置。",
+    )
     return parser
 
 
@@ -128,6 +133,9 @@ def create_provider(provider_name: str, model: str | None) -> "LLMProvider":
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
+    if args.tui:
+        return _main_tui(args)
+
     if args.mode == "feishu":
         return _main_feishu(args)
 
@@ -135,6 +143,19 @@ def main(argv: list[str] | None = None) -> int:
         return _main_feishu_ws(args)
 
     return _main_cli(args)
+
+
+def _main_tui(args: argparse.Namespace) -> int:
+    """TUI 模式：启动 Textual 终端界面。"""
+    from tiny_claw.tui import TUIApp
+
+    work_dir = Path(args.dir).resolve()
+    load_project_env(work_dir)
+    _apply_permissions_config(work_dir)
+
+    app = TUIApp.from_args(args)
+    app.run()
+    return 0
 
 
 def _main_cli(args: argparse.Namespace) -> int:
