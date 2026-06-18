@@ -94,6 +94,8 @@ class AgentEngine:
         finally:
             end_span(root_span)
             export_trace_to_file(root_span, session.work_dir, session.session_id)
+            # 整轮 run_once 结束：通知 reporter（flush / 通知 UI 等）
+            reporter.finish()
 
     def _run_once_impl(
         self,

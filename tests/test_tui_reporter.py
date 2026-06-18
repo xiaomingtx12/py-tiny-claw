@@ -72,15 +72,12 @@ def test_finish_posts_step_and_finished_msgs():
     app = FakeApp()
     r = TUIReporter(app)
 
-    # 起一个 span，让 current_span() 有内容
-    span = start_span("Test.Span")
-    span.end()
+    # 起一个 span，让 _remember_active_span 能记录到
+    span = start_span("Active")
+    r._remember_active_span()
     end_span(span)
 
-    # 重新起一个（end_span 后 current 应该清掉）
-    span2 = start_span("Active")
     r.finish()
-    end_span(span2)
 
     types = [type(m).__name__ for m in app.messages]
     assert "StepFinishedMsg" in types
@@ -88,3 +85,17 @@ def test_finish_posts_step_and_finished_msgs():
     step_msg = next(m for m in app.messages if isinstance(m, StepFinishedMsg))
     assert step_msg.step == 1
     assert step_msg.active_span_name == "Active"
+    finished_msg = next(m for m in app.messages if isinstance(m, FinishedMsg))
+    assert finished_msg.span_dict is not None
+    assert finished_msg.span_dict["name"] == "Active"
+
+
+def test_finish_works_without_any_active_span():
+    """从未触发过回调就 finish：不应该抛异常；只发 FinishedMsg（无 span_dict）。"""
+    app = FakeApp()
+    r = TUIReporter(app)
+    r.finish()  # 不应抛
+    assert len(app.messages) == 1
+    msg = app.messages[0]
+    assert isinstance(msg, FinishedMsg)
+    assert msg.span_dict is None

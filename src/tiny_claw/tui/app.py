@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 from textual.app import App
 from textual.binding import Binding
 from textual.containers import Horizontal
+from textual.message import Message
 from textual.widgets import Header
 
 from .reporter import (
@@ -211,11 +212,16 @@ class TUIApp(App):
         self._refresh_status()
 
     def on_finished_msg(self, message: FinishedMsg) -> None:
-        """整轮 run_once 结束：把 Span Tree 整体渲染到 TraceTree。"""
-        if message.span_dict is not None:
-            self._render_trace_from_dict(message.span_dict)
-        else:
-            self.query_one(TraceTree).clear_trace()
+        """整轮 run_once 结束：把 Span Tree 整体渲染到 TraceTree。
+
+        渲染是 polish 项：失败不应阻塞 chat 流程。
+        """
+        try:
+            if message.span_dict is not None:
+                self._render_trace_from_dict(message.span_dict)
+        except Exception:
+            # Trace 渲染失败静默（可能是 widget 还没完全 mount）
+            pass
 
     def on__idle_msg(self, message: "_IdleMsg") -> None:
         self._set_busy(False)
@@ -325,17 +331,14 @@ class TUIApp(App):
 
 # === 内部 Message 类型（仅 TUIApp 内部使用） ===
 
-from dataclasses import dataclass
-
-
-@dataclass
-class _IdleMsg:
+class _IdleMsg(Message):
     """worker 线程结束 → 切回 idle。"""
 
 
-@dataclass
-class _ErrorMsg:
-    text: str
+class _ErrorMsg(Message):
+    def __init__(self, text: str) -> None:
+        super().__init__()
+        self.text = text
 
 
 # === Span dict → label helper ===
