@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from tiny_claw.schema import Message, Role, ToolCall, ToolDefinition
 
-from .base import LLMProvider
+from .base import LLMProvider, ToolChoice
 
 
 def _extract_read_path(content: str) -> str:
@@ -22,6 +22,7 @@ class MockProvider(LLMProvider):
         self,
         messages: Sequence[Message],
         available_tools: Sequence[ToolDefinition],
+        tool_choice: ToolChoice = "auto",
     ) -> Message:
         last = messages[-1]
         user_message = next((message for message in reversed(messages) if message.role == Role.USER and not message.tool_call_id), last)

@@ -5,7 +5,7 @@ from typing import Any
 
 from tiny_claw.schema import Message, Role, ToolCall, ToolDefinition
 
-from .base import LLMProvider
+from .base import LLMProvider, ToolChoice
 from .config import ProviderConfig
 
 
@@ -30,6 +30,7 @@ class AnthropicProvider(LLMProvider):
         self,
         messages: Sequence[Message],
         available_tools: Sequence[ToolDefinition],
+        tool_choice: ToolChoice = "auto",
     ) -> Message:
         system_prompt, api_messages = _to_anthropic_messages(messages)
         kwargs: dict[str, Any] = {
@@ -41,6 +42,12 @@ class AnthropicProvider(LLMProvider):
             kwargs["system"] = system_prompt
         if available_tools:
             kwargs["tools"] = [_to_anthropic_tool(tool) for tool in available_tools]
+            # Anthropic 协议 tool_choice：传 dict {"type":"tool","name":...} / "any" / "auto"
+            # "none" 协议不支持（Anthropic 用 tool disable 表达）
+            if tool_choice != "auto":
+                kwargs["tool_choice"] = (
+                    {"type": "any"} if tool_choice == "any" else tool_choice
+                )
         if self.config.enable_model_thinking:
             kwargs["thinking"] = {"type": "adaptive"}
 

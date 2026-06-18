@@ -5,7 +5,7 @@ from typing import Any
 
 from tiny_claw.schema import Message, Role, ToolCall, ToolDefinition
 
-from .base import LLMProvider
+from .base import LLMProvider, ToolChoice
 from .config import ProviderConfig
 
 
@@ -32,6 +32,7 @@ class OpenAICompatibleProvider(LLMProvider):
         self,
         messages: Sequence[Message],
         available_tools: Sequence[ToolDefinition],
+        tool_choice: ToolChoice = "auto",
     ) -> Message:
         kwargs: dict[str, Any] = {
             "model": self.config.model,
@@ -39,6 +40,13 @@ class OpenAICompatibleProvider(LLMProvider):
         }
         if available_tools:
             kwargs["tools"] = [_to_openai_tool(tool) for tool in available_tools]
+        # tool_choice 仅在传了 tools 时才有效；不传 tools 时 OpenAI SDK 报错
+        if available_tools and tool_choice != "auto":
+            kwargs["tool_choice"] = tool_choice
+        elif not available_tools and tool_choice == "none":
+            # 没传 tools 时，强制 tool_choice="none" 不会报错，且能帮某些 Provider
+            # 明确"本轮不要调工具"（DeepSeek 在不传 tools 时也会输出 DSML 伪 tool_call）
+            kwargs["tool_choice"] = "none"
 
         response = self.client.chat.completions.create(**kwargs)
         choice = response.choices[0].message
