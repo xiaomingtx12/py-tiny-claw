@@ -39,3 +39,8 @@ class Message:
     content: str
     tool_calls: list[ToolCall] = field(default_factory=list)
     tool_call_id: str | None = None
+    # planned_tool_calls：Thinking 阶段模型"打算调什么工具"的结构化表达。
+    # 从 DSML 字符串或文本规划中提取出来，让 Action 阶段能拿到规划信号，
+    # 而不必直接吃 thinking.content（避免污染）。
+    # 默认 None 表示没有规划（普通 Assistant 消息）。
+    planned_tool_calls: list[ToolCall] | None = None

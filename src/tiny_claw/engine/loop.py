@@ -117,14 +117,35 @@ class AgentEngine:
                     continue
                 if thinking.content:
                     print(f"[思考] {thinking.content}")
-                    # 思考结果持久化到 Session，并加入当前轮的上下文
+                    if thinking.planned_tool_calls:
+                        plan_names = [tc.name for tc in thinking.planned_tool_calls]
+                        print(
+                            f"[思考→规划] 提取到 {len(thinking.planned_tool_calls)} 个"
+                            f" 计划工具调用: {plan_names}"
+                        )
+                    # 思考结果持久化到 Session（供后续轮次的历史记忆 + 审计）。
+                    # 不加入 context_history：DeepSeek / Qwen 在 tool_choice="none" 下
+                    # 会直接生成"回答风格"内容（第一人称），不只输出规划。喂回 Action 会
+                    # 让 Action 模型把 thinking 当作"上一轮 Assistant 已发消息"，
+                    # 重复生成同款第一人称内容（自问自答）。
+                    # 规划信号通过 Message.planned_tool_calls 结构化字段单独传递（plan hint 注入）。
                     session.append(thinking)
-                    context_history.append(thinking)
 
             # ============= Phase 2: Action =============
             print(f"[引擎] 第 {turn} 轮：Action 阶段，恢复工具")
             available_tools = self.registry.get_available_tools()
-            protected_for_action = self._protect(context_history)
+
+            # 把 thinking 阶段提取的 planned_tool_calls 转成一条 system 提示，
+            # 注入到 Action 阶段 LLM 输入里——让模型以结构化方式看到规划信号。
+            # 注意：thinking.content（自然语言推理/自述）不喂 Action，避免第一人称污染。
+            action_context = list(context_history)
+            if self.enable_thinking and thinking.planned_tool_calls:
+                plan_hint = _format_plan_hint(thinking.planned_tool_calls)
+                action_context.append(
+                    Message(role=Role.SYSTEM, content=plan_hint)
+                )
+
+            protected_for_action = self._protect(action_context)
             try:
                 response = self.provider.generate(protected_for_action, available_tools)
             except Exception as exc:
@@ -140,9 +161,9 @@ class AgentEngine:
                 )
                 continue
 
-            # Action 结果持久化到 Session
+            # Action 结果持久化到 Session（下一轮通过 working_memory 自动拉取）
+            # 注意：不需要再 append 到本轮 context_history——下轮重新构造时会从 Session 拉
             session.append(response)
-            context_history.append(response)
 
             if response.content:
                 # 只在没有工具调用（最终回答）时推送给用户
@@ -230,3 +251,22 @@ class AgentEngine:
         session = Session(session_id="__anonymous__", work_dir=work_dir)
         session.append(Message(role=Role.USER, content=user_prompt))
         self.run_once(session, reporter=reporter)
+
+
+def _format_plan_hint(plans: list) -> str:
+    """把 planned_tool_calls 渲染成一段 system 提示，让 Action 阶段 LLM 看到规划。
+
+    格式：
+    [系统提示] Thinking 阶段规划的工具调用（仅供参考，Action 阶段可重新决策）：
+    - bash({"command": "rm hello.py"})
+    - read_file({"path": "README.md"})
+    """
+    import json
+
+    lines = [
+        "[系统提示] Thinking 阶段规划的工具调用（仅供参考，Action 阶段可重新决策）："
+    ]
+    for tc in plans:
+        args_str = json.dumps(dict(tc.arguments or {}), ensure_ascii=False)
+        lines.append(f"- {tc.name}({args_str})")
+    return "\n".join(lines)

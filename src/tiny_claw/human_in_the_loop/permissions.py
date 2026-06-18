@@ -63,6 +63,7 @@ DEFAULT_RULES: tuple[Rule, ...] = (
     Rule(tool="bash", action=DENY, pattern=r"\bdd\s+if=", reason="dd 写盘操作不可逆"),
     Rule(tool="bash", action=DENY, pattern=r":\(\)\s*\{", reason="Fork bomb：检测到危险的 shell 函数炸弹"),
     # 灰名单：需人工审批
+    Rule(tool="bash", action=ASK, pattern=r"\brm\s+", reason="删除文件需要人类管理员批准"),
     Rule(tool="bash", action=ASK, pattern=r"\bsudo\b", reason="提权操作需要人类管理员批准"),
     Rule(tool="bash", action=ASK, pattern=r"\bchmod\s+777\b", reason="放开全部权限需要确认"),
     Rule(tool="bash", action=ASK, pattern=r"\bdrop\s+", reason="数据库 drop 需要确认"),

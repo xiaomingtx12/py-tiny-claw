@@ -36,6 +36,9 @@ class Session:
         关键边界处理：如果截断的第一条消息恰好是一个孤儿 ToolResult
         (即对应的 ToolCall 被截断抛弃了)，必须丢弃这条 ToolResult。
         否则大模型 API 会报 400 Bad Request，因为 API 要求消息必须连续。
+
+        ToolResult 消息的角色可能是 Role.TOOL（修复 2026-06-17 的 Role.USER 协议
+        bug 后）或 Role.USER（兼容老 Session 持久化数据），两种 role 都要检测。
         """
         with self._lock:
             total = len(self._history)
@@ -47,8 +50,10 @@ class Session:
         # 注意：上面的锁已经释放了，这里操作的是 copy，安全
         while len(result) > 0:
             first = result[0]
-            # 判断是否为孤儿工具响应：角色是 USER 且有 tool_call_id
-            if first.role == Role.USER and first.tool_call_id is not None:
+            # 孤儿工具响应：角色是 USER 或 TOOL 且带 tool_call_id。
+            # 兼容 Role.USER 是因为老的 Session 持久化数据可能用旧 role；新代码
+            # 全部用 Role.TOOL（见 2026-06-17-tool-message-role bug 修复）。
+            if first.tool_call_id is not None and first.role in (Role.USER, Role.TOOL):
                 result = result[1:]
             else:
                 break
