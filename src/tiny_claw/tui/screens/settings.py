@@ -27,31 +27,37 @@ class SettingsScreen(ModalScreen[SettingsStore | None]):
     SettingsScreen {
         align: center middle;
     }
-    SettingsScreen > Container {
-        width: 70;
-        height: 90%;
+    #settings-panel {
+        width: 60;
+        height: 32;
         border: round $primary;
         padding: 1 2;
         background: $surface;
     }
+    #settings-title {
+        height: 1;
+    }
     #settings-form {
         height: 1fr;
+        min-height: 10;
     }
     .field-row {
-        height: auto;
-        margin-bottom: 1;
+        height: 3;
     }
     .field-label {
-        width: 16;
+        width: 14;
         padding-top: 1;
     }
     .field-input {
         width: 1fr;
     }
     #settings-actions {
-        margin-top: 1;
-        align: right middle;
         height: 3;
+        align: right middle;
+        background: $surface;
+    }
+    #settings-actions Button {
+        height: 1;
     }
     Button {
         margin-left: 1;
@@ -63,7 +69,7 @@ class SettingsScreen(ModalScreen[SettingsStore | None]):
         self._current = current
 
     def compose(self) -> ComposeResult:
-        with Container():
+        with Container(id="settings-panel"):
             yield Static("[bold]Settings[/bold]", id="settings-title")
             with VerticalScroll(id="settings-form"):
                 with Container(classes="field-row"):
