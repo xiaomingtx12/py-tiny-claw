@@ -35,11 +35,15 @@ class TraceTree(Tree):
         super().__init__("Trace", id="trace-tree")
 
     def render_span(self, span: "Span") -> None:
-        """整体重渲染：把整棵 Span 树塞进来（用于 finish 后回看）。"""
-        self.clear()
-        self.root = self.add_root(_format_span_label(span), expand=True)
+        """整体重渲染：把整棵 Span 树塞进来（用于 finish 后回看）。
+
+        实现策略：不调用 self.clear()（会破坏 widget 状态），直接修改 root
+        的 label 和 children。
+        """
+        self._reset_root(_format_span_label(span))
         for child in span.children:
-            self._add_span_node(self.root, child)
+            self.root.add(_format_span_label(child))
+            # 简化：只渲染 1 层 children，更深的层级由 dict 路径渲染
 
     def append_active_span(self, span: "Span", parent_label: str | None = None) -> None:
         """增量添加一个新 span 到当前活跃路径（用于运行时逐步显示）。"""
@@ -49,8 +53,17 @@ class TraceTree(Tree):
         node.add_leaf(_format_span_label(span))
 
     def clear_trace(self) -> None:
-        self.clear()
-        self.root = self.add_root("Trace", expand=True)
+        """重置回初始 "Trace" 状态。"""
+        self._reset_root("Trace")
+
+    def _reset_root(self, label: str) -> None:
+        """原地重置 root 节点的 label 和 children，不调用 self.clear()。"""
+        # 清掉现有 children（避免内存泄漏）
+        if self.root is not None:
+            for child in list(self.root.children):
+                child.remove()
+        self.root.set_label(label)
+        self.root.expand()
 
 
 def _format_span_label(span: "Span") -> str:

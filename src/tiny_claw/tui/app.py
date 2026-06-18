@@ -235,11 +235,9 @@ class TUIApp(App):
 
     def _render_trace_from_dict(self, span_dict: dict) -> None:
         tree = self.query_one(TraceTree)
-        tree.clear_trace()
-        root = tree.root
-        root.set_label(_format_span_dict(span_dict))
+        tree._reset_root(_format_span_dict(span_dict))
         for child_dict in span_dict.get("children", []):
-            child_node = root.add(_format_span_dict(child_dict))
+            child_node = tree.root.add(_format_span_dict(child_dict))
             _add_children_recursive(child_node, child_dict)
 
     # === 辅助 ===
