@@ -3,27 +3,42 @@
 职责：
 - 构造 Textual App
 - 加载 SettingsStore
-- 把 widgets 拼起来（主屏 + settings 屏）
+- 装配 engine / registry / session / reporter / runner
+- 把 widgets 拼起来，处理跨线程事件
 - 提供 CLI 入口（from_args）
 
-不做：具体 widgets 实现、agent 循环、事件订阅（在 widgets/* / reporter.py / runner.py）。
+不做：widgets 实现（在 widgets/*）、runner 细节（在 runner.py）、reporter 细节。
 """
 
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import Future
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from textual.app import App
 from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.widgets import Header
 
+from .reporter import (
+    AssistantMsg,
+    FinishedMsg,
+    StepFinishedMsg,
+    ThinkingMsg,
+    ToolCallMsg,
+    ToolResultMsg,
+)
+from .runner import TuiRunner
 from .settings import SettingsStore
 from .widgets.chat import ChatLog
 from .widgets.input import PromptInput
 from .widgets.status import StatusBar
 from .widgets.trace import TraceTree
+
+if TYPE_CHECKING:
+    pass
 
 
 class TUIApp(App):
@@ -43,19 +58,34 @@ class TUIApp(App):
 
     BINDINGS = [
         Binding("ctrl+c", "quit", "Quit", show=True),
+        Binding("ctrl+l", "clear_chat", "Clear", show=True),
         Binding("tab", "toggle_settings", "Settings", show=True),
     ]
 
-    def __init__(self, settings: SettingsStore | None = None) -> None:
+    def __init__(
+        self,
+        settings: SettingsStore | None = None,
+        work_dir: Path | None = None,
+    ) -> None:
         super().__init__()
         self._settings = settings or SettingsStore.load_or_default()
+        self._work_dir = work_dir or Path(self._settings.workspace).resolve()
+        self._runner: TuiRunner | None = None
+        self._step = 0
+        self._busy = False
 
     @classmethod
     def from_args(cls, args: argparse.Namespace) -> "TUIApp":
+        """从 CLI 参数构造 TUIApp。
+
+        注意：engine / runner 在 on_mount 里 lazy 构建（worker 线程）
+        """
         settings = SettingsStore.load_or_default()
-        if getattr(args, "dir", None):
-            settings.workspace = str(Path(args.dir).resolve())
-        return cls(settings=settings)
+        work_dir = Path(args.dir).resolve()
+        settings.workspace = str(work_dir)
+        return cls(settings=settings, work_dir=work_dir)
+
+    # === compose ===
 
     def compose(self) -> None:
         yield Header(show_clock=False)
@@ -65,19 +95,195 @@ class TUIApp(App):
         yield PromptInput(on_submit=self._handle_prompt)
         yield StatusBar(id="status-bar")
 
+    # === lifecycle ===
+
     def on_mount(self) -> None:
         chat = self.query_one(ChatLog)
         chat.write_assistant("tiny-claw TUI 已就绪。输入任务描述后按 Enter 发送。")
-        status = self.query_one(StatusBar)
-        status.update_idle(provider=self._settings.provider)
+        self._refresh_status()
+
+        # Lazy 构建 engine / runner
+        try:
+            self._init_engine()
+        except Exception as exc:
+            chat.write_assistant(f"[初始化失败] {type(exc).__name__}: {exc}")
+
+    def on_unmount(self) -> None:
+        if self._runner is not None:
+            self._runner.shutdown()
+        self._settings.save()
+
+    # === 引擎装配 ===
+
+    def _init_engine(self) -> None:
+        """用当前 settings 构造 engine / session / runner。"""
+        from tiny_claw.cli import create_provider, _build_middleware_chain
+        from tiny_claw.engine import AgentEngine
+        from tiny_claw.observability import CostTracker
+        from tiny_claw.session import Session
+        from tiny_claw.tools import (
+            BashTool,
+            EditFileTool,
+            ListDirTool,
+            ReadFileTool,
+            ReadSkillTool,
+            ToolRegistry,
+            WriteFileTool,
+        )
+        from tiny_claw.context import PromptComposer
+
+        work_dir = self._work_dir
+
+        session = Session(session_id="tui_session", work_dir=work_dir)
+
+        registry = ToolRegistry()
+        registry.register(ListDirTool(work_dir))
+        registry.register(ReadFileTool(work_dir))
+        registry.register(WriteFileTool(work_dir))
+        registry.register(BashTool(work_dir))
+        registry.register(EditFileTool(work_dir))
+
+        composer = PromptComposer(work_dir)
+        registry.register(ReadSkillTool(composer.skill_loader))
+        registry.set_middleware_chain(_build_middleware_chain(enable_approval=False))
+
+        provider = create_provider(self._settings.provider, self._settings.model or None)
+        tracked = CostTracker(provider, session=session)
+        engine = AgentEngine(provider=tracked, registry=registry)
+
+        from tiny_claw.tui.reporter import TUIReporter
+
+        reporter = TUIReporter(self)
+        self._runner = TuiRunner(engine=engine, session=session, reporter=reporter)
+
+    # === 业务事件 ===
 
     def _handle_prompt(self, value: str) -> None:
-        """用户按 Enter：当前骨架阶段仅 echo 到 chat，不启动 agent。"""
-        chat = self.query_one(ChatLog)
-        chat.write_user(value)
-        chat.write_assistant("(骨架阶段：尚未接入 agent loop，将在后续 commit 接入)")
+        """用户按 Enter。"""
+        if self._runner is None:
+            self.query_one(ChatLog).write_assistant("[错误] 引擎未初始化")
+            return
+        if self._busy:
+            self.query_one(ChatLog).write_assistant("[忙] 上一轮还没结束，请稍等")
+            return
+
+        self.query_one(ChatLog).write_user(value)
+        self._set_busy(True)
+        try:
+            future = self._runner.submit(value)
+            future.add_done_callback(self._on_run_done)
+        except RuntimeError as exc:
+            self._set_busy(False)
+            self.query_one(ChatLog).write_assistant(f"[提交失败] {exc}")
+
+    def _on_run_done(self, future: Future) -> None:
+        """worker 线程结束后的回调（仍在 worker 线程）。"""
+        try:
+            future.result()
+        except Exception as exc:
+            # 跨线程把异常发到主线程
+            self.post_message(_ErrorMsg(repr(exc)))
+        finally:
+            self.post_message(_IdleMsg())
+
+    # === 跨线程事件处理（主线程） ===
+
+    def on_thinking_msg(self, message: ThinkingMsg) -> None:
+        self.query_one(ChatLog).write_thinking()
+
+    def on_tool_call_msg(self, message: ToolCallMsg) -> None:
+        self.query_one(ChatLog).write_tool_call(message.tool_name, message.arguments)
+
+    def on_tool_result_msg(self, message: ToolResultMsg) -> None:
+        self.query_one(ChatLog).write_tool_result(
+            message.tool_name, message.output, message.is_error
+        )
+
+    def on_assistant_msg(self, message: AssistantMsg) -> None:
+        self.query_one(ChatLog).write_assistant(message.content)
+
+    def on_step_finished_msg(self, message: StepFinishedMsg) -> None:
+        self._step = message.step
+        self._refresh_status()
+
+    def on_finished_msg(self, message: FinishedMsg) -> None:
+        """整轮 run_once 结束：把 Span Tree 整体渲染到 TraceTree。"""
+        if message.span_dict is not None:
+            self._render_trace_from_dict(message.span_dict)
+        else:
+            self.query_one(TraceTree).clear_trace()
+
+    def on__idle_msg(self, message: "_IdleMsg") -> None:
+        self._set_busy(False)
+
+    def on__error_msg(self, message: "_ErrorMsg") -> None:
+        self.query_one(ChatLog).write_assistant(f"[运行异常] {message.text}")
+
+    # === Span Tree 渲染 ===
+
+    def _render_trace_from_dict(self, span_dict: dict) -> None:
+        tree = self.query_one(TraceTree)
+        tree.clear_trace()
+        root = tree.root
+        root.set_label(_format_span_dict(span_dict))
+        for child_dict in span_dict.get("children", []):
+            child_node = root.add(_format_span_dict(child_dict))
+            _add_children_recursive(child_node, child_dict)
+
+    # === 辅助 ===
+
+    def _set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        self._refresh_status()
+
+    def _refresh_status(self) -> None:
+        """刷新 status bar（不感知真实 cost/tokens，留作下个 commit 接 session）。"""
+        status = self.query_one(StatusBar)
+        if self._busy:
+            status.update_status(
+                step=self._step,
+                cost_yuan=0.0,
+                total_tokens=0,
+                provider=self._settings.provider,
+            )
+        else:
+            status.update_idle(provider=self._settings.provider)
+
+    # === actions ===
+
+    def action_clear_chat(self) -> None:
+        self.query_one(ChatLog).clear_messages()
 
     def action_toggle_settings(self) -> None:
         from .screens.settings import SettingsScreen
 
         self.push_screen(SettingsScreen())
+
+
+# === 内部 Message 类型（仅 TUIApp 内部使用） ===
+
+from dataclasses import dataclass
+
+
+@dataclass
+class _IdleMsg:
+    """worker 线程结束 → 切回 idle。"""
+
+
+@dataclass
+class _ErrorMsg:
+    text: str
+
+
+# === Span dict → label helper ===
+
+def _format_span_dict(d: dict) -> str:
+    name = d.get("name", "?")
+    duration = d.get("duration_ms", 0)
+    return f"{name}  [{duration}ms]"
+
+
+def _add_children_recursive(node, span_dict: dict) -> None:
+    for child_dict in span_dict.get("children", []):
+        child_node = node.add(_format_span_dict(child_dict))
+        _add_children_recursive(child_node, child_dict)
