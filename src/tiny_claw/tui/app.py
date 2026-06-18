@@ -60,9 +60,11 @@ class TUIApp(App):
     BINDINGS = [
         Binding("ctrl+c", "quit", "Quit", show=True),
         Binding("ctrl+l", "clear_chat", "Clear", show=True),
-        Binding("tab", "toggle_settings", "Settings", show=True),
-        Binding("p", "quick_provider", "Provider"),
-        Binding("m", "quick_model", "Model"),
+        # Tab 留给 Textual 默认的"焦点切换"行为，不绑定
+        # p / m 设 priority=True：先于 TextArea 的字符输入处理
+        # action_quick_provider / action_quick_model 内部还会再检查输入框是否聚焦
+        Binding("p", "quick_provider", "Provider", priority=True),
+        Binding("m", "quick_model", "Model", priority=True),
     ]
 
     def __init__(
@@ -276,6 +278,9 @@ class TUIApp(App):
         self.push_screen(SettingsScreen(current=self._settings), self._on_settings_closed)
 
     def action_quick_provider(self) -> None:
+        """仅在输入框未聚焦时触发：让用户仍可在 prompt 里输入 'p'。"""
+        if self._is_input_focused():
+            return
         from .screens.quick_switch import QuickSwitchScreen
 
         self.push_screen(
@@ -284,12 +289,21 @@ class TUIApp(App):
         )
 
     def action_quick_model(self) -> None:
+        if self._is_input_focused():
+            return
         from .screens.quick_switch import QuickSwitchScreen
 
         self.push_screen(
             QuickSwitchScreen(title="切换 Model", current=self._settings.model),
             self._on_model_changed,
         )
+
+    def _is_input_focused(self) -> bool:
+        """检查当前焦点是不是 PromptInput（输入框聚焦时，快捷键应失效以免误触）。"""
+        try:
+            return self.focused is self.query_one(PromptInput)
+        except Exception:
+            return False
 
     def _on_provider_changed(self, value: str | None) -> None:
         if not value:
