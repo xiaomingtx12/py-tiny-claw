@@ -1,40 +1,140 @@
-"""Settings Screen：设置弹层。
+"""Settings Screen：可编辑设置弹层。
 
-骨架阶段：弹出一个空白 ModalScreen，并提供一个 close 行为。
-后续 task 会扩展成实际可编辑的表单。
-
-职责：弹层容器，不做具体控件布局（控件在 __init__ 里 compose）。
-不做：状态持久化（settings.py 负责）、业务逻辑。
+职责：渲染表单、把用户输入打包成 SettingsStore 提交给 App。
+不做：持久化（SettingsStore / app 负责）、引擎重建（app 负责）。
 """
 
 from __future__ import annotations
 
-from textual.containers import Container
+from typing import Callable
+
+from textual.app import ComposeResult
+from textual.containers import Container, Vertical
 from textual.screen import ModalScreen
-from textual.widgets import Button, Static
+from textual.widgets import Button, Input, Label, Select, Static, Switch
+
+from ..settings import SettingsStore
 
 
-class SettingsScreen(ModalScreen):
-    """设置弹层（骨架版：仅展示标题与关闭按钮）。"""
+class SettingsScreen(ModalScreen[SettingsStore | None]):
+    """设置弹层。
+
+    用户修改字段后按 Apply → 把新的 SettingsStore 作为 result 传给调用方。
+    按 Cancel / 关闭 → result 为 None。
+    """
 
     DEFAULT_CSS = """
     SettingsScreen {
         align: center middle;
     }
     SettingsScreen > Container {
-        width: 60;
+        width: 70;
         height: auto;
         border: round $primary;
         padding: 1 2;
         background: $surface;
     }
+    .field-row {
+        height: auto;
+        margin-bottom: 1;
+    }
+    .field-label {
+        width: 16;
+        padding-top: 1;
+    }
+    .field-input {
+        width: 1fr;
+    }
+    #settings-actions {
+        margin-top: 1;
+        align: right middle;
+        height: 3;
+    }
+    Button {
+        margin-left: 1;
+    }
     """
 
-    def compose(self):
+    def __init__(self, current: SettingsStore) -> None:
+        super().__init__()
+        self._current = current
+
+    def compose(self) -> ComposeResult:
         with Container():
-            yield Static("[bold]Settings[/bold]\n\n(待实现：workspace / provider / model / max_steps / stream)", id="settings-body")
-            yield Button("Close", id="settings-close")
+            yield Static("[bold]Settings[/bold]", id="settings-title")
+            with Vertical():
+                with Container(classes="field-row"):
+                    yield Label("Workspace", classes="field-label")
+                    yield Input(
+                        value=self._current.workspace,
+                        placeholder="path to workspace dir",
+                        id="f-workspace",
+                        classes="field-input",
+                    )
+                with Container(classes="field-row"):
+                    yield Label("Provider", classes="field-label")
+                    yield Select(
+                        options=[
+                            ("mock", "mock"),
+                            ("anthropic", "anthropic"),
+                            ("openai-compatible", "openai-compatible"),
+                            ("qwen", "qwen"),
+                            ("deepseek", "deepseek"),
+                            ("minimax", "minimax"),
+                        ],
+                        value=self._current.provider,
+                        id="f-provider",
+                        classes="field-input",
+                        allow_blank=False,
+                    )
+                with Container(classes="field-row"):
+                    yield Label("Model", classes="field-label")
+                    yield Input(
+                        value=self._current.model,
+                        placeholder="(use provider default)",
+                        id="f-model",
+                        classes="field-input",
+                    )
+                with Container(classes="field-row"):
+                    yield Label("Max Steps", classes="field-label")
+                    yield Input(
+                        value=str(self._current.max_steps),
+                        id="f-max-steps",
+                        classes="field-input",
+                    )
+                with Container(classes="field-row"):
+                    yield Label("Stream", classes="field-label")
+                    yield Switch(value=self._current.stream, id="f-stream")
+            with Container(id="settings-actions"):
+                yield Button("Cancel", id="btn-cancel")
+                yield Button("Apply", id="btn-apply", variant="primary")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "settings-close":
+        if event.button.id == "btn-cancel":
             self.dismiss(None)
+            return
+        if event.button.id == "btn-apply":
+            new = self._collect()
+            self.dismiss(new)
+            return
+
+    def _collect(self) -> SettingsStore:
+        """从表单读取当前值，构造新的 SettingsStore。"""
+        workspace = self.query_one("#f-workspace", Input).value.strip() or "."
+        provider_raw = self.query_one("#f-provider", Select).value
+        provider = provider_raw if isinstance(provider_raw, str) else self._current.provider
+        model = self.query_one("#f-model", Input).value.strip()
+        max_steps_raw = self.query_one("#f-max-steps", Input).value.strip()
+        try:
+            max_steps = int(max_steps_raw) if max_steps_raw else self._current.max_steps
+        except ValueError:
+            max_steps = self._current.max_steps
+        stream = self.query_one("#f-stream", Switch).value
+        return SettingsStore(
+            workspace=workspace,
+            provider=provider,
+            model=model,
+            max_steps=max_steps,
+            stream=stream,
+            last_prompts=list(self._current.last_prompts),
+        )

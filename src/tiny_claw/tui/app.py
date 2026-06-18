@@ -257,7 +257,25 @@ class TUIApp(App):
     def action_toggle_settings(self) -> None:
         from .screens.settings import SettingsScreen
 
-        self.push_screen(SettingsScreen())
+        self.push_screen(SettingsScreen(current=self._settings), self._on_settings_closed)
+
+    def _on_settings_closed(self, new_settings: "SettingsStore | None") -> None:
+        if new_settings is None:
+            return
+        self._settings = new_settings
+        self._settings.save()
+        try:
+            self._init_engine()
+            self.query_one(ChatLog).write_assistant(
+                f"[设置已应用] provider={self._settings.provider} "
+                f"model={self._settings.model or '(default)'} "
+                f"workspace={self._settings.workspace}"
+            )
+            self._refresh_status()
+        except Exception as exc:
+            self.query_one(ChatLog).write_assistant(
+                f"[应用失败] {type(exc).__name__}: {exc}"
+            )
 
 
 # === 内部 Message 类型（仅 TUIApp 内部使用） ===
