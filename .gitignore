@@ -1,6 +1,7 @@
 # Reference course materials
 ref_docs/
 ref_feishu/
+docs/design/
 
 # Python
 __pycache__/

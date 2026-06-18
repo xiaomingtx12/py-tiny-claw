@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from tiny_claw.context import Compactor, PromptComposer, RecoveryManager
 from tiny_claw.session import Session
@@ -10,9 +9,6 @@ from tiny_claw.provider import LLMProvider
 from tiny_claw.schema import Message, Role, ToolCall
 from tiny_claw.thinking import ThinkingStage
 from tiny_claw.tools import ToolRegistry
-
-if TYPE_CHECKING:
-    from tiny_claw.tools.subagent import ToolRegistrySubset
 
 from tiny_claw.reporter import Reporter, TerminalReporter
 
@@ -301,7 +297,7 @@ class AgentEngine:
     def run_sub(
         self,
         task_prompt: str,
-        read_only_registry: ToolRegistrySubset,
+        read_only_registry: ToolRegistry,
     ) -> str:
         """专为 Subagent 拉起的一次性受限循环。
 
