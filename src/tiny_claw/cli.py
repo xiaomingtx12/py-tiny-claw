@@ -4,6 +4,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -21,12 +22,8 @@ from tiny_claw.provider import (
 )
 from tiny_claw.tools import BashTool, EditFileTool, ListDirTool, ReadFileTool, ReadSkillTool, ToolRegistry, WriteFileTool
 
-
-# 默认挂载的 Middleware：黑名单拦截 + 灰名单人工审批
-# 参考 docs/20-middleware-approval.md
-def _default_approval_middleware(call):
-    from tiny_claw.tools.approval import is_dangerous_command
-    return is_dangerous_command(call.name, dict(call.arguments or {}))
+if TYPE_CHECKING:
+    from tiny_claw.provider.base import LLMProvider
 
 
 def _apply_permissions_config(work_dir: Path) -> None:
@@ -102,7 +99,7 @@ def load_project_env(work_dir: Path) -> None:
             return
 
 
-def create_provider(provider_name: str, model: str | None):
+def create_provider(provider_name: str, model: str | None) -> "LLMProvider":
     if provider_name == "mock":
         return MockProvider()
     if provider_name == "anthropic":

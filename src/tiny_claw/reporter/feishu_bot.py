@@ -4,7 +4,6 @@ import json
 import logging
 import os
 import re
-from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -98,17 +97,29 @@ class _SessionQueue:
 
 
 class FeishuBot:
-    def __init__(self, engine: AgentEngine, work_dir: Path) -> None:
-        self._engine = engine
-        self._work_dir = work_dir  # 全局工作区，所有 chat 共享
+    def __init__(
+        self,
+        engine_or_factory,
+        work_dir: Path,
+    ) -> None:
+        """支持两种模式：
+        - 传入 AgentEngine 实例（向后兼容）
+        - 传入 callable(session) -> AgentEngine（工厂模式，推荐）
+        """
+        self._work_dir = work_dir
         self._seen_ids: set[str] = set()
         self._executor = ThreadPoolExecutor(max_workers=4)
-        self._chat_queues: dict[str, _SessionQueue] = defaultdict(self._create_session_queue)
+        self._chat_queues: dict[str, _SessionQueue] = {}
         self._chat_queues_lock = Lock()
 
-    def _create_session_queue(self) -> _SessionQueue:
-        # defaultdict 会把 key 传给工厂，这里不需要，手动创建
-        raise RuntimeError("should not reach here")
+        # 判断是 engine 还是 factory：
+        # factory 是 callable 且没有 run_once 属性（Engine 有 run_once）
+        if callable(engine_or_factory) and not hasattr(engine_or_factory, "run_once"):
+            self._factory = engine_or_factory
+            self._engine = None
+        else:
+            self._factory = None
+            self._engine = engine_or_factory
 
     # ── Webhook 模式 ────────────────────────────────────────────
 
@@ -272,7 +283,13 @@ class FeishuBot:
                 )
             queue = self._chat_queues[chat_id]
 
-        self._executor.submit(queue.enqueue, self._engine, reporter, text)
+        # 工厂模式：每个 chat 动态创建专属 Engine（带隔离的 CostTracker）
+        if self._factory is not None:
+            engine = self._factory(queue.session)
+        else:
+            engine = self._engine
+
+        self._executor.submit(queue.enqueue, engine, reporter, text)
 
 
 def _build_lark_client() -> lark.Client:

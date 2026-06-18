@@ -34,3 +34,10 @@ class Reporter(ABC):
     def on_message(self, content: str) -> None:
         """模型输出纯文本回答（阶段总结或最终回复）时调用。"""
         ...
+
+    def finish(self) -> None:
+        """当前轮次结束后调用，用于 flush 缓冲区或清理资源。
+
+        默认为空操作。飞书流式 Reporter 等需要异步刷新的实现应覆盖此方法。
+        """
+        pass

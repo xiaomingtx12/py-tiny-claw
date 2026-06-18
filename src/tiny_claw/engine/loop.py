@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from tiny_claw.context import Compactor, PromptComposer, RecoveryManager
 from tiny_claw.session import Session
 from tiny_claw.provider import LLMProvider
-from tiny_claw.schema import Message, Role
+from tiny_claw.schema import Message, Role, ToolCall
 from tiny_claw.thinking import ThinkingStage
 from tiny_claw.tools import ToolRegistry
 
@@ -131,6 +131,7 @@ class AgentEngine:
             turn_span.add_attr("context_message_count", len(context_history))
 
             # ============= Phase 1: Thinking =============
+            thinking = None  # 初始化，防止 Thinking 阶段异常后变量未定义
             if self.enable_thinking:
                 print(f"[引擎] 第 {turn} 轮：Thinking 阶段，暂时移除工具")
                 reporter.on_thinking()
@@ -386,7 +387,7 @@ class AgentEngine:
             end_span(sub_span)
 
 
-def _format_plan_hint(plans: list) -> str:
+def _format_plan_hint(plans: list[ToolCall]) -> str:
     """把 planned_tool_calls 渲染成一段 system 提示，让 Action 阶段 LLM 看到规划。
 
     格式：

@@ -22,10 +22,11 @@ from typing import Any, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from tiny_claw.human_in_the_loop.human_channel import HumanChannel
+    from tiny_claw.schema import PermissionAction
     from tiny_claw.schema import ToolCall
 
 
-def is_dangerous_command(tool_name: str, arguments: dict[str, Any]) -> str:
+def is_dangerous_command(tool_name: str, arguments: dict[str, Any]) -> "PermissionAction":
     """判断工具调用是否需要拦截（薄壳，委托给 GlobalPermissions）。
 
     返回 PermissionAction 枚举值（PermissionAction 是 StrEnum，可直接当字符串比较）：

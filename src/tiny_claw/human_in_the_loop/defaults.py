@@ -8,17 +8,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from tiny_claw.human_in_the_loop.middleware import (
     MiddlewareChain,
     MiddlewareFunc,
 )
 from tiny_claw.human_in_the_loop.permissions import is_dangerous_command
 from tiny_claw.schema import PermissionAction, ToolCall
-
-if TYPE_CHECKING:
-    pass
 
 
 def build_default_dangerous_command_mw() -> MiddlewareFunc:

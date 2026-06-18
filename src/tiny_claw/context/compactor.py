@@ -24,7 +24,7 @@ _TRUNCATE_THRESHOLD = 1000
 _TRUNCATE_HEAD_TAIL = 500
 
 
-def _safe_split_args(arguments) -> str:
+def _safe_split_args(arguments: dict | str | None) -> str:
     """把 ToolCall.arguments 序列化成稳定字符串用于长度估算。
 
     arguments 通常是 dict；str(dict) 在 Python 3.7+ 是稳定的，但这里只用作长度估算，

@@ -81,15 +81,11 @@ class BenchmarkRunner:
     def _run_single_test(self, tc: TestCase) -> TestResult:
         start_time = time.time()
 
-        # 1. 为每个用例创建沙箱目录
+        # 为每个用例创建沙箱目录
         work_dir = self._work_dir / f"workspace/{tc.id}_{int(time.time())}"
         work_dir.mkdir(parents=True, exist_ok=True)
 
-        try:
-            return self._execute_test(tc, work_dir, start_time)
-        finally:
-            # 清理沙箱（可选：保留用于调试时注释掉）
-            pass
+        return self._execute_test(tc, work_dir, start_time)
 
     def _execute_test(self, tc: TestCase, work_dir: Path, start_time: float) -> TestResult:
         # 2. 执行 Setup 脚本准备靶机代码
