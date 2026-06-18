@@ -16,7 +16,10 @@
       "Bash(PYTHONPATH=src python -m pytest tests/test_plan_mode.py -v)",
       "Bash(where bash *)",
       "Bash(where git *)",
-      "Bash(PYTHONPATH=src python -m pytest tests/test_engine.py -v -k \"bash\")"
+      "Bash(PYTHONPATH=src python -m pytest tests/test_engine.py -v -k \"bash\")",
+      "Bash(git -C \"D:/open_code/py-tiny-claw\" status)",
+      "Bash(git -C \"D:/open_code/py-tiny-claw\" status --short)",
+      "Bash(git mv *)"
     ]
   }
 }

@@ -247,16 +247,34 @@ class Session:
 
 ### 6. Working Memory 截断的边缘情况处理
 
-截断时如果第一条消息是孤儿 ToolResult（即对应的 Assistant ToolCall 被截断了），必须丢弃这条 ToolResult，否则模型 API 会报 400 Bad Request：
+截断时如果第一条消息是孤儿 ToolResult（即对应的 Assistant ToolCall 被截断了），必须丢弃这条 ToolResult，
+否则模型 API 会报 400 Bad Request。
+
+OpenAI 协议要求 `role=tool` 必须紧跟一条带 `tool_calls` 的 `assistant` 消息，否则 DeepSeek / OpenAI
+等 Provider 会拒绝请求并报：
+
+```text
+Messages with role 'tool' must be a response to a preceding message with 'tool_calls'
+```
 
 ```python
 while len(result) > 0:
     first = result[0]
-    if first.role == Role.USER and first.tool_call_id is not None:
+    # 孤儿工具响应：角色是 USER 或 TOOL 且带 tool_call_id
+    # 兼容 Role.USER 是因为老的 Session 持久化数据可能用旧 role；
+    # 新代码全部用 Role.TOOL（参考 bugs/2026-06-17-tool-message-role.md）
+    if first.tool_call_id is not None and first.role in (Role.USER, Role.TOOL):
         result = result[1:]  # 丢弃孤儿工具响应
     else:
         break
 ```
+
+**实现历史**：
+- 旧实现只检测 `Role.USER`（当时 `ToolResult.role == Role.USER`）
+- 2026-06-17 协议 bug 修复把 `ToolResult.role` 改成 `Role.TOOL`，但 working_memory 孤儿检测**没同步更新**
+- 2026-06-18 长会话触发 400 死循环 → 修复同时覆盖两个 role
+
+完整复盘见 [bugs/2026-06-18-working-memory-orphan-detect.md](bugs/2026-06-18-working-memory-orphan-detect.md)。
 
 ---
 
@@ -292,6 +310,82 @@ def run(self, session: Session, reporter=None) -> None:
 - 引擎不再持有 `composer`，每次 run 根据 Session 的 `work_dir` 动态创建
 - 用户输入在调用 `run()` 之前先 `session.append(Message(role=USER, content=prompt))`
 
+#### 7.1 重构遗留：`context_history` 语义变化与 Two-Stage 改造
+
+重构 commit `4330853` 把"全量累加器" `messages` 拆成了**两个不同的 list**：
+
+| 旧（累加器） | 新（拆分） | 语义 |
+|---|---|---|
+| `messages: list[Message]` | `context_history: list[Message]` | **本轮** Provider 调用的输入快照 |
+| （同一 list） | `Session._history: list[Message]` | **跨轮次** 持久化累加器 |
+
+旧版 `messages.append(thinking)` 是把 thinking **加到累加器末尾**——这是 Two-Stage 设计
+必需的"全量历史"行为。新版 `context_history` 每轮**重新构造** = `[system_msg] + working_memory`，
+不再是累加器。
+
+**重构时的失误**（commit 4330853 机械复制旧模式）：
+
+```python
+session.append(thinking)        # ✅ 正确：thinking 持久化到 Session
+context_history.append(thinking)  # ✅ 教程原意：thinking 喂回本轮 Action
+session.append(response)        # ✅ 正确：response 持久化
+context_history.append(response)  # ❌ 死代码：本轮没 Provider 消费，下轮从 Session 拉
+```
+
+重构者把"两处 append"机械复制了一遍，但**只对了一半**：
+- `context_history.append(thinking)` **应该**保留——这是 Two-Stage 设计核心价值
+  （ref_docs/11、ref_docs/12 的 Go 版教程就是这么写的）
+- `context_history.append(response)` **是死代码**——本轮后续没 Provider 调用消费它
+  （action 返回后只做 Python 判断 + 工具执行 + 写 session；下轮 working_memory 会从
+  session 拉取）
+
+**为什么 thinking 必须喂回 Action**：
+
+ref_docs/11 第 276 行原文：
+> "把它追加到当前这一轮的临时上下文中，**供 Action 阶段使用**"
+
+Two-Stage 设计的核心价值是**让 Action 阶段看到 thinking 的规划内容**——工具调用的
+准确性依赖于此。
+
+**为什么 DeepSeek / Qwen 上要 strip_dsml**：
+
+Go 版教程用智谱 GLM / Claude 等**原生支持 thinking 协议**的模型，content 里**没有**伪
+tool_call 字符串（`<｜｜DSML｜｜invoke name="bash">...`）——直接喂回 Action 没问题。
+
+py-tiny-claw 用 DeepSeek / Qwen 等**没有 thinking 协议**的模型，OpenAI 兼容接口下
+content 里**会**写 DSML 字符串——**协议层 hack**。直接喂回 Action 会污染：
+
+1. 模型看到上一条 Assistant 自述（"我打算调 bash"）→ 误判"对话已完成"
+2. Action 返回 `content=""` + `tool_calls=[]` → 用户收不到
+
+**修复**：
+- `context_history.append(thinking)` **保留**（教程原意）
+- ThinkingStage 后处理 `strip_dsml(content)` 剥掉 DSML 标记（**解决协议层 hack 污染**）
+- `context_history.append(response)` **删除**（死代码 + 同样是机械复制的死代码）
+
+#### 7.2 类似的"重构遗留"风险点
+
+未来做类似拆分时，**对称的 `session.append + context_history.append`** 不一定都正确。
+判断标准：
+
+| 消息类型 | 该 append 到哪 |
+|---|---|
+| thinking | `session` + `context_history`（本轮 Action 阶段需要看到清洗后的 content）|
+| action（response with tool_calls）| `session` only（死代码——本轮没 Provider 消费，下轮从 Session 拉）|
+| tool result | `session` only（每轮从 Session 重新构造 working_memory 自动拉取）|
+| plan hint（Thinking → Action 传递）| 临时变量 `action_context`（只在本轮 Action Provider 调用用）|
+
+**判断原则**：**这条消息是否需要在"本轮接下来的 Provider 调用"里出现**。如果是，append
+到 `context_history`；如果只是"跨轮次记忆"，append `session` only。
+
+**已清理的死代码**：
+
+- ❌ `context_history.append(response)` — commit 4330853 引入，2026-06-18 清理
+  （验证：78 个测试全过，确认没破坏任何行为）
+
+如果未来发现确实需要在本轮"加塞"消息给 LLM（不通过 Session），用**临时变量**而不是
+append `context_history`（参考 `action_context` 模式）。
+
 ## 验证方式
 
 ### 1. 单元测试
@@ -308,6 +402,8 @@ uv run python -m pytest tests/test_engine.py -v -k "session"
 | `test_session_get_working_memory_no_truncate` | 历史不足 limit 时全量返回 |
 | `test_session_get_working_memory_truncate` | 历史超过 limit 时从后往前截取 |
 | `test_session_get_working_memory_drops_orphan_tool_result` | 截断首条是孤儿 ToolResult 时自动丢弃 |
+| `test_get_working_memory_drops_orphan_tool_result_with_role_tool` | 截断首条是 `Role.TOOL` 孤儿时自动丢弃（2026-06-18 新增）|
+| `test_get_working_memory_drops_orphan_tool_result_with_role_user` | 兼容老数据：`Role.USER + tool_call_id` 也算孤儿（2026-06-18 新增）|
 | `test_session_manager_get_or_create` | 同 ID 返回同一实例，不同 ID 隔离 |
 | `test_session_isolated_history` | 不同 Session 的历史物理隔离 |
 

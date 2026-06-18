@@ -140,6 +140,42 @@ class AgentEngine:
 | `test_engine_plan_mode_on_propagates_to_composer` | plan_mode=True 时，Engine 构造的 composer 实例的 plan_mode 属性为 True |
 | `test_cli_plan_mode_flag` | CLI 解析 `--plan-mode` / `--no-plan-mode` 后正确传递到 Engine |
 
+## 与 Thinking 阶段 `planned_tool_calls` 的关系
+
+Plan Mode 和 [docs/05-thinking.md](05-thinking.md) 里的 Thinking 阶段 `planned_tool_calls`
+是**互补而非冲突**的两种规划机制：
+
+| 维度 | Plan Mode | thinking `planned_tool_calls` |
+|---|---|---|
+| 作用时间 | 任务开始（一次性注入 prompt）| 每轮 ReAct 循环 |
+| 粒度 | 任务级（哪些 Checkbox）| 步骤级（这一轮调哪个工具）|
+| 存储介质 | 文件系统（PLAN.md / TODO.md）| Message schema 字段（瞬时）|
+| 持久化 | ✅ 跨进程、人类可编辑 | ❌ 仅 Session 内存 |
+| 触发 | `--plan-mode` 显式开关 | enable_thinking=True 时自动 |
+| Engine 互感知 | 不感知（通过 composer 注入 prompt）| 不感知（通过 Message 字段）|
+
+**嵌套关系**：
+
+```text
+任务开始（Plan Mode 开启）
+  ↓ PLAN.md 写宏观架构，TODO.md 列 Checkbox
+  ↓
+  Turn 1:
+    Thinking 阶段 → planned_tool_calls=[list_dir]   # 这一轮的步骤级规划
+    Action 阶段 → 实际调 list_dir
+    tool_result → 写 TODO.md - [x] 步骤 1           # Plan Mode 收尾
+  Turn 2:
+    Thinking 阶段 → planned_tool_calls=[read_file]  # 下一轮
+    ...
+```
+
+两者**职责清晰互不干扰**：
+- Plan Mode 决定"任务要分几步、每步叫什么名字"
+- planned_tool_calls 决定"这一步要调哪个工具、参数是什么"
+
+**未来可能的协同点**：在 thinking 阶段注入的 plan hint 里附 TODO.md 进度摘要，让
+thinking 阶段模型知道"全局当前在哪一步"——但这是 hint 增强，不改变两者独立抽象。
+
 ### 2. 真实模型测试（可选）
 
 ```bash

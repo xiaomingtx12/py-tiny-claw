@@ -122,8 +122,9 @@
 | `tiny_claw.context.RecoveryManager` | 错误追加救援指南 | ⑧ 后处理 |
 | `tiny_claw.engine.AgentEngine` | ReAct 主循环 | 整套 |
 | `tiny_claw.engine.ReminderInjector` | 死循环检测 + 提醒 | ⑨ 后处理 |
-| `tiny_claw.thinking.ThinkingStage` | Thinking 阶段包装 | ⑤ Engine.run_once |
-| `tiny_claw.provider` | LLM API 适配 | ⑤⑥ provider.generate |
+| `tiny_claw.thinking.ThinkingStage` | Thinking 阶段包装（含 DSML 后处理）| ⑤ Engine.run_once |
+| `tiny_claw.thinking.dsml` | DSML 提取 / 清洗（伪 tool_call → 结构化）| ⑤ ThinkingStage 后处理 |
+| `tiny_claw.provider` | LLM API 适配（`tool_choice` 透传）| ⑤⑥ provider.generate |
 | `tiny_claw.tools.ToolRegistry` | 工具路由 + Middleware 钩子 | ⑦ 并发执行 |
 | `tiny_claw.tools.*Tool` | 具体工具实现（bash/read_file/...）| ③ Registry.execute 末尾 |
 | `tiny_claw.human_in_the_loop.MiddlewareChain` | 责任链模式判定 | ② Registry.execute |
