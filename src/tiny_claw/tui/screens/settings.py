@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Callable
 
 from textual.app import ComposeResult
-from textual.containers import Container, Vertical, VerticalScroll
+from textual.containers import Container, Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, Select, Static, Switch
 
@@ -29,7 +29,7 @@ class SettingsScreen(ModalScreen[SettingsStore | None]):
     }
     #settings-panel {
         width: 60;
-        height: 32;
+        height: 33;
         border: round $primary;
         padding: 1 2;
         background: $surface;
@@ -39,10 +39,10 @@ class SettingsScreen(ModalScreen[SettingsStore | None]):
     }
     #settings-form {
         height: 1fr;
-        min-height: 10;
     }
     .field-row {
-        height: 3;
+        height: auto;
+        margin-bottom: 1;
     }
     .field-label {
         width: 14;
@@ -53,11 +53,20 @@ class SettingsScreen(ModalScreen[SettingsStore | None]):
     }
     #settings-actions {
         height: 3;
-        align: right middle;
+        align-horizontal: right;
+        align-vertical: bottom;
+        margin-top: 1;
         background: $surface;
     }
-    #settings-actions Button {
-        height: 1;
+    #settings-buttons {
+        height: 3;
+        align-horizontal: right;
+        align-vertical: bottom;
+        width: auto;
+    }
+    #settings-buttons Button {
+        height: 3;
+        min-width: 12;
     }
     Button {
         margin-left: 1;
@@ -114,9 +123,10 @@ class SettingsScreen(ModalScreen[SettingsStore | None]):
                 with Container(classes="field-row"):
                     yield Label("Stream", classes="field-label")
                     yield Switch(value=self._current.stream, id="f-stream")
-            with Container(id="settings-actions"):
-                yield Button("Cancel", id="btn-cancel")
-                yield Button("Apply", id="btn-apply", variant="primary")
+            with Vertical(id="settings-actions"):
+                with Horizontal(id="settings-buttons"):
+                    yield Button("Apply", id="btn-apply", variant="primary")
+                    yield Button("Cancel", id="btn-cancel")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "btn-cancel":
