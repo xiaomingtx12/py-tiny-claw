@@ -4,7 +4,7 @@
 
 ## 项目目标
 
-`py-tiny-claw` 是参考 `ref_docs/` 教程逐章实现的 Python 版 Agent Harness。
+`py-tiny-claw` 是参考 从0开始构建Agent Harness 教程逐章实现的 Python 版 Agent Harness。
 
 核心思想：
 
@@ -16,9 +16,10 @@
 
 ## 开发流程
 
-后续任何基于 `ref_docs` 的功能实现，都必须遵守 docs-first 流程：
+开发功能都必须遵守 docs-first 流程：
 
-1. 阅读对应的 `ref_docs` 章节。
+阅读教程中当前要实现的章节。
+   > 教程原文为外部参考资料，不入库；以 `docs/` 下设计文档为准。
 2. 先在 `docs/` 中新增或更新对应设计文档，写清：
    - 本章节目标
    - Python 版本的模块映射

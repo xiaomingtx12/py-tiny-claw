@@ -2,6 +2,7 @@
 ref_docs/
 ref_feishu/
 docs/design/
+docs/local-harness-agent/
 
 # Python
 __pycache__/

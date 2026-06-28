@@ -19,7 +19,13 @@
       "Bash(PYTHONPATH=src python -m pytest tests/test_engine.py -v -k \"bash\")",
       "Bash(git -C \"D:/open_code/py-tiny-claw\" status)",
       "Bash(git -C \"D:/open_code/py-tiny-claw\" status --short)",
-      "Bash(git mv *)"
+      "Bash(git mv *)",
+      "Bash(mkdir -p \"C:/Users/芦明洋/.claude/skills/analyze-ai-system/references\")",
+      "Bash(mkdir -p \"D:/open_code/analyze-ai-system/.claude/skills/analyze-ai-system/references\")",
+      "Bash(cp \"C:/Users/芦明洋/.claude/skills/analyze-ai-system/SKILL.md\" \"D:/open_code/analyze-ai-system/.claude/skills/analyze-ai-system/SKILL.md\")",
+      "Bash(cp \"C:/Users/芦明洋/.claude/skills/analyze-ai-system/references/01-system-archetypes.md\" \"D:/open_code/analyze-ai-system/.claude/skills/analyze-ai-system/references/01-system-archetypes.md\")",
+      "Bash(cp \"C:/Users/芦明洋/.claude/skills/analyze-ai-system/references/02-analysis-dimensions.md\" \"D:/open_code/analyze-ai-system/.claude/skills/analyze-ai-system/references/02-analysis-dimensions.md\")",
+      "Bash(cp \"C:/Users/芦明洋/.claude/skills/analyze-ai-system/references/03-output-template.md\" \"D:/open_code/analyze-ai-system/.claude/skills/analyze-ai-system/references/03-output-template.md\")"
     ]
   }
 }
